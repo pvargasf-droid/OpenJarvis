@@ -2,6 +2,7 @@ import { useEffect, useReducer, useState, type FormEvent } from 'react';
 import { ArrowLeft, Cpu, Download, Loader2, Server, ShieldCheck } from 'lucide-react';
 import {
   fetchLiteRtModels,
+  isReadyLiteRtModel,
   LITERT_LM_HOST,
   resetInferenceSource,
   stageInferenceSource,
@@ -265,6 +266,7 @@ export function CustomEndpointSetup({
       .catch((error: unknown) => {
         if (!cancelled) {
           setLitertModels([]);
+          setModel('');
           setModelsError(error instanceof Error ? error.message : 'Could not connect to LiteRT-LM.');
         }
       })
@@ -276,6 +278,7 @@ export function CustomEndpointSetup({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (engine === 'litert_lm' && !isReadyLiteRtModel(litertModels, modelsLoading, modelsError, model)) return;
     onConfirm({
       kind: 'custom',
       host: host.trim(),
@@ -350,7 +353,15 @@ export function CustomEndpointSetup({
           <select
             aria-label="Server type"
             value={engine}
-            onChange={(event) => setEngine(event.target.value)}
+            onChange={(event) => {
+              const nextEngine = event.target.value;
+              setEngine(nextEngine);
+              if (nextEngine === 'litert_lm') {
+                setModel('');
+                setLitertModels([]);
+                setModelsError('');
+              }
+            }}
             className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
             style={fieldStyle}
           >
@@ -378,7 +389,7 @@ export function CustomEndpointSetup({
         {error && <SetupError message={error} />}
         <button
           type="submit"
-          disabled={busy || !host.trim() || !model.trim()}
+          disabled={busy || !host.trim() || !model.trim() || (engine === 'litert_lm' && !isReadyLiteRtModel(litertModels, modelsLoading, modelsError, model))}
           className="w-full py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           style={{ background: 'var(--color-accent)', color: 'white' }}
         >

@@ -23,6 +23,7 @@ import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '
 import {
   checkHealth,
   fetchLiteRtModels,
+  isReadyLiteRtModel,
   LITERT_LM_HOST,
   fetchSpeechHealth,
   fetchTtsHealth,
@@ -383,6 +384,7 @@ export function SettingsPage() {
       .catch((error: unknown) => {
         if (!cancelled) {
           setLitertModels([]);
+          setCustomModel('');
           setLitertModelsError(error instanceof Error ? error.message : 'Could not connect to LiteRT-LM.');
         }
       })
@@ -395,6 +397,10 @@ export function SettingsPage() {
   const saveSource = useCallback(async () => {
     try {
       if (srcKind === 'custom') {
+        if (customEngine === 'litert_lm' && !isReadyLiteRtModel(litertModels, litertModelsLoading, litertModelsError, customModel)) {
+          setSrcMsg('Select a currently available LiteRT-LM model before saving.');
+          return;
+        }
         await setInferenceSource({ kind: 'custom', host: customHost, model: customModel, engine: customEngine, apiKey: customEngine === 'litert_lm' ? undefined : customKey || undefined });
       } else {
         await setInferenceSource({ kind: 'ollama' });
@@ -403,7 +409,7 @@ export function SettingsPage() {
     } catch (e: any) {
       setSrcMsg(e?.message ?? 'Failed to save.');
     }
-  }, [srcKind, customHost, customModel, customEngine, customKey]);
+  }, [srcKind, customHost, customModel, customEngine, customKey, litertModels, litertModelsLoading, litertModelsError]);
 
   const refreshMemoryStatus = useCallback(async () => {
     const requestId = ++memoryRequestId.current;
@@ -661,7 +667,16 @@ export function SettingsPage() {
                   )}
                 </SettingRow>
                 <SettingRow label="Server type" description="OpenAI-compatible engine">
-                  <select value={customEngine} onChange={(e) => { setCustomEngine(e.target.value); setSrcMsg(''); }}
+                  <select value={customEngine} onChange={(e) => {
+                    const nextEngine = e.target.value;
+                    setCustomEngine(nextEngine);
+                    setSrcMsg('');
+                    if (nextEngine === 'litert_lm') {
+                      setCustomModel('');
+                      setLitertModels([]);
+                      setLitertModelsError('');
+                    }
+                  }}
                     className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
                     style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
                     {CUSTOM_ENGINE_OPTIONS.map(({ value, label }) => (
@@ -683,6 +698,7 @@ export function SettingsPage() {
             )}
             <SettingRow label="" description={srcMsg}>
               <button onClick={saveSource}
+                disabled={srcKind === 'custom' && customEngine === 'litert_lm' && !isReadyLiteRtModel(litertModels, litertModelsLoading, litertModelsError, customModel)}
                 className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
                 style={{ background: 'var(--color-accent, var(--color-bg-tertiary))', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
                 Save inference source

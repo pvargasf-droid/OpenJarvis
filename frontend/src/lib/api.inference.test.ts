@@ -13,6 +13,15 @@ afterEach(() => {
 });
 
 describe('LiteRT-LM model discovery', () => {
+  it('only treats a discovered model as ready after loading completes without an error', async () => {
+    const { isReadyLiteRtModel } = await import('./api');
+
+    expect(isReadyLiteRtModel(['gemma4-12b-gpu'], true, '', 'gemma4-12b-gpu')).toBe(false);
+    expect(isReadyLiteRtModel(['gemma4-12b-gpu'], false, 'Discovery failed', 'gemma4-12b-gpu')).toBe(false);
+    expect(isReadyLiteRtModel(['gemma4-12b-gpu'], false, '', 'stale-ollama-model')).toBe(false);
+    expect(isReadyLiteRtModel(['gemma4-12b-gpu'], false, '', 'gemma4-12b-gpu')).toBe(true);
+  });
+
   it('uses the native bridge and filters embedding-only models', async () => {
     const invoke = vi.fn().mockResolvedValue({
       data: [

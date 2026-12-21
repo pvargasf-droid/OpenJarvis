@@ -225,6 +225,15 @@ export async function fetchModels(): Promise<ModelInfo[]> {
 
 export const LITERT_LM_HOST = 'http://127.0.0.1:9379';
 
+export function isReadyLiteRtModel(
+  models: readonly string[],
+  loading: boolean,
+  error: string,
+  model: string,
+): boolean {
+  return !loading && !error && !!model.trim() && models.includes(model.trim());
+}
+
 /** Discover chat models from the local LiteRT-LM server without API credentials. */
 export async function fetchLiteRtModels(): Promise<string[]> {
   try {
