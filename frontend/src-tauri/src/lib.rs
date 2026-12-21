@@ -6,6 +6,8 @@ use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::Mutex;
 
+mod inference_selection;
+
 const OLLAMA_PORT: u16 = 11434;
 const JARVIS_PORT: u16 = 8000;
 #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
@@ -1418,6 +1420,40 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     // away between probes.
                     // (No early return — we want to spawn our own.)
                 } else {
+                    if cfg.engine.as_deref() == Some("litert_lm") {
+                        let selected_model = cfg.model.as_deref().unwrap_or_default();
+                        let info = client
+                            .get(format!("http://127.0.0.1:{}/v1/info", JARVIS_PORT))
+                            .send()
+                            .await
+                            .ok()
+                            .filter(|response| response.status().is_success())
+                            .map(|response| response.json::<serde_json::Value>());
+                        let info = match info {
+                            Some(response) => response.await.ok(),
+                            None => None,
+                        };
+                        let matches_selection = info
+                            .as_ref()
+                            .and_then(|info| {
+                                Some((info.get("engine")?.as_str()?, info.get("model")?.as_str()?))
+                            })
+                            .is_some_and(|(engine, model)| {
+                                inference_selection::matches_litert_endpoint(
+                                    engine,
+                                    model,
+                                    selected_model,
+                                )
+                            });
+                        if !matches_selection {
+                            let mut s = status.lock().await;
+                            s.error = Some(format!(
+                                "An API server is already running on port {}, but it is not serving the selected LiteRT-LM model. Stop or reconfigure that server, then restart OpenJarvis. OpenJarvis will not terminate it.",
+                                JARVIS_PORT,
+                            ));
+                            return;
+                        }
+                    }
                     // A newly staged key may only enter a child process that
                     // this desktop instance launched. A listener that merely
                     // answers /health could be a port squatter; never POST or

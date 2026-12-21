@@ -39,6 +39,11 @@ def _resolve_server_cors_origins(configured: object) -> list[str]:
     return []
 
 
+def _should_discover_additional_engines(engine_key: str | None) -> bool:
+    """Keep explicit LiteRT-LM startup pinned to its selected local engine."""
+    return engine_key != "litert_lm"
+
+
 def _resolve_allowed_tools(config: object) -> tuple[set[str], bool]:
     """Return configured tool names and whether the selection was explicit.
 
@@ -292,7 +297,11 @@ def serve(
         or os.environ.get("GOOGLE_API_KEY")
         or os.environ.get("OPENROUTER_API_KEY")
     )
-    if _has_cloud and engine_name != "cloud":
+    if (
+        _has_cloud
+        and engine_name != "cloud"
+        and _should_discover_additional_engines(engine_key)
+    ):
         try:
             from openjarvis.engine.cloud import CloudEngine
 
@@ -329,7 +338,11 @@ def serve(
         logger.debug("Engine instrumentation failed: %s", exc)
 
     # Discover models
-    all_engines = discover_engines(config)
+    all_engines = (
+        discover_engines(config)
+        if _should_discover_additional_engines(engine_key)
+        else []
+    )
     all_models = discover_models(all_engines)
     for ek, model_ids in all_models.items():
         merge_discovered_models(ek, model_ids)
