@@ -22,6 +22,8 @@ import { useAppStore, type ThemeMode } from '../lib/store';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
+  fetchLiteRtModels,
+  LITERT_LM_HOST,
   fetchSpeechHealth,
   fetchTtsHealth,
   getMemoryStats,
@@ -39,6 +41,15 @@ import {
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
+
+export const CUSTOM_ENGINE_OPTIONS = [
+  { value: 'lmstudio', label: 'LM Studio' },
+  { value: 'litert_lm', label: 'LiteRT-LM (local)' },
+  { value: 'vllm', label: 'vLLM' },
+  { value: 'sglang', label: 'SGLang' },
+  { value: 'llamacpp', label: 'llama.cpp' },
+  { value: 'mlx', label: 'MLX' },
+] as const;
 
 function OllamaModelList() {
   const [models, setModels] = useState<Array<{ name: string; size: number }>>([]);
@@ -341,6 +352,9 @@ export function SettingsPage() {
   const [customModel, setCustomModel] = useState('');
   const [customEngine, setCustomEngine] = useState('lmstudio');
   const [customKey, setCustomKey] = useState('');
+  const [litertModels, setLitertModels] = useState<string[]>([]);
+  const [litertModelsError, setLitertModelsError] = useState('');
+  const [litertModelsLoading, setLitertModelsLoading] = useState(false);
   const [srcMsg, setSrcMsg] = useState('');
 
   useEffect(() => {
@@ -352,10 +366,36 @@ export function SettingsPage() {
     }).catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (srcKind !== 'custom' || customEngine !== 'litert_lm') return;
+    let cancelled = false;
+    setCustomHost(LITERT_LM_HOST);
+    setCustomKey('');
+    setLitertModelsLoading(true);
+    setLitertModelsError('');
+    fetchLiteRtModels()
+      .then((models) => {
+        if (cancelled) return;
+        setLitertModels(models);
+        setCustomModel((current) => models.includes(current) ? current : models[0] ?? '');
+        if (models.length === 0) setLitertModelsError('No chat models are available on LiteRT-LM.');
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setLitertModels([]);
+          setLitertModelsError(error instanceof Error ? error.message : 'Could not connect to LiteRT-LM.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLitertModelsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [srcKind, customEngine]);
+
   const saveSource = useCallback(async () => {
     try {
       if (srcKind === 'custom') {
-        await setInferenceSource({ kind: 'custom', host: customHost, model: customModel, engine: customEngine, apiKey: customKey || undefined });
+        await setInferenceSource({ kind: 'custom', host: customHost, model: customModel, engine: customEngine, apiKey: customEngine === 'litert_lm' ? undefined : customKey || undefined });
       } else {
         await setInferenceSource({ kind: 'ollama' });
       }
@@ -600,32 +640,45 @@ export function SettingsPage() {
             </SettingRow>
             {srcKind === 'custom' && (
               <>
-                <SettingRow label="Server URL" description="e.g. LM Studio: http://localhost:1234/v1">
-                  <input type="text" value={customHost} onChange={(e) => { setCustomHost(e.target.value); setSrcMsg(''); }} placeholder="http://localhost:1234/v1"
+                <SettingRow label="Server URL" description={customEngine === 'litert_lm' ? 'Local LiteRT-LM server' : 'e.g. LM Studio: http://localhost:1234/v1'}>
+                  <input type="text" value={customHost} readOnly={customEngine === 'litert_lm'} onChange={(e) => { setCustomHost(e.target.value); setSrcMsg(''); }} placeholder="http://localhost:1234/v1"
                     className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
                     style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} />
                 </SettingRow>
                 <SettingRow label="Model" description="Model id served by your endpoint">
-                  <input type="text" value={customModel} onChange={(e) => { setCustomModel(e.target.value); setSrcMsg(''); }} placeholder="qwen2.5-7b-instruct"
-                    className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
-                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} />
+                  {customEngine === 'litert_lm' ? (
+                    <select value={customModel} onChange={(e) => { setCustomModel(e.target.value); setSrcMsg(''); }} disabled={litertModelsLoading || litertModels.length === 0}
+                      className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
+                      style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
+                      {litertModelsLoading && <option value="">Loading local models…</option>}
+                      {!litertModelsLoading && litertModels.length === 0 && <option value="">No chat models found</option>}
+                      {litertModels.map((id) => <option key={id} value={id}>{id}</option>)}
+                    </select>
+                  ) : (
+                    <input type="text" value={customModel} onChange={(e) => { setCustomModel(e.target.value); setSrcMsg(''); }} placeholder="qwen2.5-7b-instruct"
+                      className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
+                      style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} />
+                  )}
                 </SettingRow>
                 <SettingRow label="Server type" description="OpenAI-compatible engine">
                   <select value={customEngine} onChange={(e) => { setCustomEngine(e.target.value); setSrcMsg(''); }}
                     className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
                     style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
-                    <option value="lmstudio">LM Studio</option>
-                    <option value="vllm">vLLM</option>
-                    <option value="sglang">SGLang</option>
-                    <option value="llamacpp">llama.cpp</option>
-                    <option value="mlx">MLX</option>
+                    {CUSTOM_ENGINE_OPTIONS.map(({ value, label }) => (
+                      <option key={value} value={value}>{label}</option>
+                    ))}
                   </select>
                 </SettingRow>
-                <SettingRow label="API key (optional)" description="Only if your server requires one">
+                {customEngine !== 'litert_lm' && <SettingRow label="API key (optional)" description="Only if your server requires one">
                   <input type="password" value={customKey} onChange={(e) => { setCustomKey(e.target.value); setSrcMsg(''); }} placeholder="leave blank if none"
                     className="text-sm px-3 py-1.5 rounded-lg outline-none w-56"
                     style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }} />
-                </SettingRow>
+                </SettingRow>}
+                {customEngine === 'litert_lm' && litertModelsError && (
+                  <SettingRow label="Model discovery" description={litertModelsError}>
+                    <span className="text-xs" style={{ color: 'var(--color-error)' }}>Unavailable</span>
+                  </SettingRow>
+                )}
               </>
             )}
             <SettingRow label="" description={srcMsg}>

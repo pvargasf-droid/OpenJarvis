@@ -1,5 +1,6 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
+import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
 import { timeZoneHeaders } from './timezone';
 
@@ -220,6 +221,34 @@ export async function fetchModels(): Promise<ModelInfo[]> {
   if (!res.ok) throw new Error(`Failed to fetch models: ${res.status}`);
   const data = await res.json();
   return data.data || [];
+}
+
+export const LITERT_LM_HOST = 'http://127.0.0.1:9379';
+
+/** Discover chat models from the local LiteRT-LM server without API credentials. */
+export async function fetchLiteRtModels(): Promise<string[]> {
+  try {
+    let data: { data?: unknown };
+    if (isTauri()) {
+      data = await tauriInvoke<{ data?: unknown }>('fetch_models', {
+        apiUrl: LITERT_LM_HOST,
+      });
+    } else {
+      const response = await fetch(`${LITERT_LM_HOST}/v1/models`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      data = await response.json();
+    }
+
+    if (!Array.isArray(data?.data)) {
+      throw new Error('The server returned an invalid model list');
+    }
+    return data.data
+      .map((model) => (model && typeof model === 'object' ? (model as { id?: unknown }).id : null))
+      .filter((id): id is string => typeof id === 'string' && !!id && !isEmbedOnlyModel(id));
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not discover LiteRT-LM models at ${LITERT_LM_HOST}: ${detail}`);
+  }
 }
 
 export async function fetchRecommendedModel(): Promise<{ model: string; reason: string }> {

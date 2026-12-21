@@ -1,6 +1,8 @@
-import { useReducer, useState, type FormEvent } from 'react';
+import { useEffect, useReducer, useState, type FormEvent } from 'react';
 import { ArrowLeft, Cpu, Download, Loader2, Server, ShieldCheck } from 'lucide-react';
 import {
+  fetchLiteRtModels,
+  LITERT_LM_HOST,
   resetInferenceSource,
   stageInferenceSource,
   startBackend,
@@ -242,6 +244,35 @@ export function CustomEndpointSetup({
   const [model, setModel] = useState('');
   const [engine, setEngine] = useState('lmstudio');
   const [apiKey, setApiKey] = useState('');
+  const [litertModels, setLitertModels] = useState<string[]>([]);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState('');
+
+  useEffect(() => {
+    if (engine !== 'litert_lm') return;
+    let cancelled = false;
+    setHost(LITERT_LM_HOST);
+    setApiKey('');
+    setModelsLoading(true);
+    setModelsError('');
+    fetchLiteRtModels()
+      .then((models) => {
+        if (cancelled) return;
+        setLitertModels(models);
+        setModel((current) => models.includes(current) ? current : models[0] ?? '');
+        if (models.length === 0) setModelsError('No chat models are available on LiteRT-LM.');
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setLitertModels([]);
+          setModelsError(error instanceof Error ? error.message : 'Could not connect to LiteRT-LM.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setModelsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [engine]);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -250,7 +281,7 @@ export function CustomEndpointSetup({
       host: host.trim(),
       model: model.trim(),
       engine,
-      apiKey: apiKey.trim() || undefined,
+      apiKey: engine === 'litert_lm' ? undefined : apiKey.trim() || undefined,
     });
   };
 
@@ -280,22 +311,39 @@ export function CustomEndpointSetup({
             required
             value={host}
             onChange={(event) => setHost(event.target.value)}
+            readOnly={engine === 'litert_lm'}
             className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
             style={fieldStyle}
           />
         </label>
         <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
           Model ID
-          <input
-            aria-label="Model ID"
-            type="text"
-            required
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-            placeholder="qwen2.5-7b-instruct"
-            className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
-            style={fieldStyle}
-          />
+          {engine === 'litert_lm' ? (
+            <select
+              aria-label="Model ID"
+              required
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              disabled={modelsLoading || litertModels.length === 0}
+              className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
+              style={fieldStyle}
+            >
+              {modelsLoading && <option value="">Loading local models…</option>}
+              {!modelsLoading && litertModels.length === 0 && <option value="">No chat models found</option>}
+              {litertModels.map((id) => <option key={id} value={id}>{id}</option>)}
+            </select>
+          ) : (
+            <input
+              aria-label="Model ID"
+              type="text"
+              required
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder="qwen2.5-7b-instruct"
+              className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
+              style={fieldStyle}
+            />
+          )}
         </label>
         <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
           Server type
@@ -307,13 +355,15 @@ export function CustomEndpointSetup({
             style={fieldStyle}
           >
             <option value="lmstudio">LM Studio</option>
+            <option value="litert_lm">LiteRT-LM (local)</option>
             <option value="vllm">vLLM</option>
             <option value="sglang">SGLang</option>
             <option value="llamacpp">llama.cpp</option>
             <option value="mlx">MLX</option>
           </select>
         </label>
-        <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+        {engine === 'litert_lm' && modelsError && <SetupError message={modelsError} />}
+        {engine !== 'litert_lm' && <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
           API key (optional)
           <input
             aria-label="API key"
@@ -324,7 +374,7 @@ export function CustomEndpointSetup({
             className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
             style={fieldStyle}
           />
-        </label>
+        </label>}
         {error && <SetupError message={error} />}
         <button
           type="submit"

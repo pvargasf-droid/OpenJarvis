@@ -9,6 +9,7 @@ import {
   persistAndStartInferenceSource,
   type InferenceSourceSubmission,
 } from './InferenceSourceSetup';
+import { LITERT_LM_HOST } from '../lib/api';
 
 describe('first-run inference source navigation', () => {
   it('requires a second, explicit confirmation before local setup', () => {
@@ -53,6 +54,15 @@ describe('first-run inference source navigation', () => {
     expect(html).toMatch(/aria-label="Model ID"[^>]*required/);
     expect(html).toContain('Ollama will not start or download models');
     expect(html).toContain('Cancel');
+  });
+
+  it('offers LiteRT-LM as a loopback server option', () => {
+    const html = renderToStaticMarkup(
+      <CustomEndpointSetup onCancel={vi.fn()} onConfirm={vi.fn()} />,
+    );
+
+    expect(html).toContain('LiteRT-LM');
+    expect(LITERT_LM_HOST).toBe('http://127.0.0.1:9379');
   });
 
   it('renders a source-change recovery action with a guarded busy state', () => {
