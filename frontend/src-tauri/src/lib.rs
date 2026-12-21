@@ -2403,11 +2403,24 @@ fn read_cloud_keys() -> Vec<(String, String)> {
 /// Overlay a staged first-run credential onto the child-process environment.
 /// The durable provider key remains untouched until setup is confirmed.
 fn cloud_keys_for_inference(cfg: &InferenceConfig) -> Vec<(String, String)> {
-    let mut keys = read_cloud_keys();
+    cloud_keys_for_inference_with(cfg, read_cloud_keys, || {
+        secure_store_get(PENDING_INFERENCE_API_KEY)
+    })
+}
+
+fn cloud_keys_for_inference_with(
+    cfg: &InferenceConfig,
+    read_keys: impl FnOnce() -> Vec<(String, String)>,
+    read_pending: impl FnOnce() -> Result<Option<String>, String>,
+) -> Vec<(String, String)> {
+    if uses_keyless_litert(cfg) {
+        return Vec::new();
+    }
+    let mut keys = read_keys();
     let Some(credential) = PendingInferenceCredential::for_config(cfg) else {
         return keys;
     };
-    let Ok(Some(staged)) = secure_store_get(PENDING_INFERENCE_API_KEY) else {
+    let Ok(Some(staged)) = read_pending() else {
         return keys;
     };
     if staged.is_empty() {
@@ -3571,12 +3584,12 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        boot_plan, default_local_model, discard_pending_inference_setup_at,
-        format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
-        format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
-        matching_installed_model, model_names_match, normalize_host,
-        parse_configured_inference_config, parse_ollama_model_names,
-        persist_confirmed_inference_config_at, preferred_installed_model,
+        boot_plan, cloud_keys_for_inference_with, default_local_model,
+        discard_pending_inference_setup_at, format_extension_import_failure,
+        format_missing_rust_toolchain, format_port_unavailable, format_uv_sync_failure,
+        format_uv_sync_spawn_error, managed_cloud_key_names, matching_installed_model,
+        model_names_match, normalize_host, parse_configured_inference_config,
+        parse_ollama_model_names, persist_confirmed_inference_config_at, preferred_installed_model,
         project_root_near_executable, reload_cloud_keys_for_owned_backend_at,
         should_persist_resolved_model, spawn_owned_child, stage_pending_inference_config_at,
         startup_installed_model, upsert_engine_host, uv_sync_stderr_tail, BackendManager,
@@ -4208,6 +4221,45 @@ mod tests {
         .is_err());
         assert_eq!(store.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn litert_boot_skips_secure_and_pending_key_reads_but_other_sources_preserve_them() {
+        let cloud_reads = std::sync::atomic::AtomicUsize::new(0);
+        let pending_reads = std::sync::atomic::AtomicUsize::new(0);
+        let litert = InferenceConfig {
+            kind: SourceKind::Custom,
+            confirmed: true,
+            model: Some("gemma4-12b-gpu".into()),
+            host: Some("http://127.0.0.1:9379".into()),
+            engine: Some("litert_lm".into()),
+        };
+        let keys = cloud_keys_for_inference_with(
+            &litert,
+            || {
+                cloud_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                vec![("LITERT_LM_API_KEY".into(), "old-key".into())]
+            },
+            || {
+                pending_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok(Some("staged-key".into()))
+            },
+        );
+        assert!(keys.is_empty());
+        assert_eq!(cloud_reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert_eq!(pending_reads.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+        let other = InferenceConfig {
+            confirmed: false,
+            engine: Some("lmstudio".into()),
+            ..litert
+        };
+        let keys = cloud_keys_for_inference_with(
+            &other,
+            || vec![("LMSTUDIO_API_KEY".into(), "existing-key".into())],
+            || Ok(Some("staged-key".into())),
+        );
+        assert_eq!(keys, vec![("LMSTUDIO_API_KEY".into(), "staged-key".into())]);
     }
 
     #[test]
