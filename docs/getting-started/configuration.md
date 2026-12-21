@@ -105,6 +105,10 @@ host = "http://localhost:8000"
 [engine.sglang]
 host = "http://localhost:30000"
 
+# LiteRT-LM local server (OpenAI-compatible API)
+[engine.litert_lm]
+host = "http://localhost:9379"
+
 # [engine.llamacpp]
 # host = "http://localhost:8080"
 # binary_path = ""
@@ -114,7 +118,7 @@ host = "http://localhost:30000"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default` | string | Auto-detected | Default engine backend. Registered keys include `ollama`, `vllm`, `sglang`, `llamacpp`, `mlx`, `lmstudio`, `exo`, `nexa`, `uzu`, `apple_fm`, `afm`, `lemonade`, `nim`, `cloud`, `litellm`, and `gemma_cpp`. Optional engines are available only when their dependencies are installed. |
+| `default` | string | Auto-detected | Default engine backend. Registered keys include `ollama`, `vllm`, `sglang`, `llamacpp`, `mlx`, `lmstudio`, `exo`, `nexa`, `uzu`, `apple_fm`, `afm`, `lemonade`, `litert_lm`, `nim`, `cloud`, `litellm`, and `gemma_cpp`. Optional engines are available only when their dependencies are installed. |
 
 **`[engine.ollama]`:**
 

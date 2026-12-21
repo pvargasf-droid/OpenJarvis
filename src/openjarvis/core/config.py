@@ -473,6 +473,13 @@ class LemonadeEngineConfig:
     host: str = "http://localhost:13305"
 
 
+@dataclass(slots=True)
+class LiteRTLMEngineConfig:
+    """Per-engine config for LiteRT-LM's OpenAI-compatible server."""
+
+    host: str = "http://localhost:9379"
+
+
 @dataclass
 class EngineConfig:
     """Inference engine settings with nested per-engine configs."""
@@ -491,6 +498,7 @@ class EngineConfig:
     afm: AfmEngineConfig = field(default_factory=AfmEngineConfig)
     gemma_cpp: GemmaCppEngineConfig = field(default_factory=GemmaCppEngineConfig)
     lemonade: LemonadeEngineConfig = field(default_factory=LemonadeEngineConfig)
+    litert_lm: LiteRTLMEngineConfig = field(default_factory=LiteRTLMEngineConfig)
 
     # Backward-compat properties for old flat attribute names
     @property
@@ -600,6 +608,15 @@ class EngineConfig:
     @lemonade_host.setter
     def lemonade_host(self, value: str) -> None:
         self.lemonade.host = value
+
+    @property
+    def litert_lm_host(self) -> str:
+        """Deprecated: use ``engine.litert_lm.host``."""
+        return self.litert_lm.host
+
+    @litert_lm_host.setter
+    def litert_lm_host(self, value: str) -> None:
+        self.litert_lm.host = value
 
 
 @dataclass(slots=True)
@@ -2311,6 +2328,9 @@ host = "http://localhost:30000"
 
 [engine.mlx]
 host = "http://localhost:8080"
+
+# [engine.litert_lm]
+# host = "http://localhost:9379"
 
 # [engine.lmstudio]
 # host = "http://localhost:1234"
