@@ -2643,7 +2643,7 @@ struct PendingInferenceCredential {
 
 impl PendingInferenceCredential {
     fn for_config(cfg: &InferenceConfig) -> Option<Self> {
-        if cfg.confirmed || !matches!(cfg.kind, SourceKind::Custom) {
+        if cfg.confirmed || !matches!(cfg.kind, SourceKind::Custom) || uses_keyless_litert(cfg) {
             return None;
         }
         let engine = cfg.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE);
@@ -2651,6 +2651,10 @@ impl PendingInferenceCredential {
             target_key: engine_api_key_name(engine),
         })
     }
+}
+
+fn uses_keyless_litert(cfg: &InferenceConfig) -> bool {
+    matches!(cfg.kind, SourceKind::Custom) && cfg.engine.as_deref() == Some("litert_lm")
 }
 
 fn restore_credential(
@@ -2677,6 +2681,9 @@ fn persist_confirmed_inference_config_at(
     store: &dyn InferenceCredentialStore,
     path: &std::path::Path,
 ) -> Result<(), String> {
+    if uses_keyless_litert(cfg) {
+        return write_inference_config_at(cfg, path);
+    }
     let Some(api_key) = api_key else {
         return write_inference_config_at(cfg, path);
     };
@@ -2720,6 +2727,9 @@ fn stage_pending_inference_config_at(
     store: &dyn InferenceCredentialStore,
     path: &std::path::Path,
 ) -> Result<(), String> {
+    if uses_keyless_litert(cfg) {
+        return write_inference_config_at(cfg, path);
+    }
     // A new choice supersedes any interrupted prior attempt. Fail closed if
     // secure storage cannot clear it: otherwise a stale secret could be bound
     // to the wrong engine when boot begins.
@@ -2757,7 +2767,15 @@ fn discard_pending_inference_setup_at(
     path: &std::path::Path,
     store: &dyn InferenceCredentialStore,
 ) -> Result<(), String> {
-    let key_result = store.set(PENDING_INFERENCE_API_KEY, "");
+    let keyless_litert = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|contents| serde_json::from_str::<InferenceConfig>(&contents).ok())
+        .is_some_and(|cfg| uses_keyless_litert(&cfg));
+    let key_result = if keyless_litert {
+        Ok(())
+    } else {
+        store.set(PENDING_INFERENCE_API_KEY, "")
+    };
     let config_result = remove_inference_config_at(path);
     match (key_result, config_result) {
         (Ok(()), Ok(())) => Ok(()),
@@ -2780,12 +2798,13 @@ struct PendingInferenceRollback {
 
 impl PendingInferenceRollback {
     fn new(cfg: &InferenceConfig) -> Self {
+        let credential = PendingInferenceCredential::for_config(cfg);
         Self {
             path: (!cfg.confirmed).then_some(inference_config_path()),
-            credential: PendingInferenceCredential::for_config(cfg),
-            credential_store: (!cfg.confirmed).then(|| {
+            credential_store: (!cfg.confirmed && credential.is_some()).then(|| {
                 Arc::new(SystemInferenceCredentialStore) as Arc<dyn InferenceCredentialStore>
             }),
+            credential,
         }
     }
 
@@ -2804,10 +2823,11 @@ impl PendingInferenceRollback {
         path: std::path::PathBuf,
         credential_store: Arc<dyn InferenceCredentialStore>,
     ) -> Self {
+        let credential = PendingInferenceCredential::for_config(cfg);
         Self {
             path: (!cfg.confirmed).then_some(path),
-            credential: PendingInferenceCredential::for_config(cfg),
-            credential_store: (!cfg.confirmed).then_some(credential_store),
+            credential_store: (!cfg.confirmed && credential.is_some()).then_some(credential_store),
+            credential,
         }
     }
 
@@ -3385,8 +3405,11 @@ pub fn run() {
     let configured_at_launch = match read_configured_inference_config() {
         Some(cfg) if cfg.confirmed => {
             // A confirmed source never consumes a staging slot. Clear any
-            // remnant from a prior interrupted config write.
-            let _ = secure_store_set(PENDING_INFERENCE_API_KEY, "");
+            // remnant from a prior interrupted config write, except for
+            // keyless local LiteRT-LM which must never touch secure storage.
+            if !uses_keyless_litert(&cfg) {
+                let _ = secure_store_set(PENDING_INFERENCE_API_KEY, "");
+            }
             Some(cfg)
         }
         Some(_) => {
@@ -3395,12 +3418,9 @@ pub fn run() {
             let _ = discard_pending_inference_setup();
             None
         }
-        None => {
-            // Clean up a stage left behind if the process exited between the
-            // secure-store write and the pending config write.
-            let _ = secure_store_set(PENDING_INFERENCE_API_KEY, "");
-            None
-        }
+        // A missing config does not identify a credential owner. The next
+        // non-LiteRT staging operation clears the shared pending slot first.
+        None => None,
     };
     let initial_status = configured_at_launch
         .as_ref()
@@ -3603,6 +3623,25 @@ mod tests {
                 values.insert(key_name.to_string(), key_value.to_string());
             }
             Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct RejectingCredentialStore {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl InferenceCredentialStore for RejectingCredentialStore {
+        fn get(&self, _key_name: &str) -> Result<Option<String>, String> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Err("credential access is forbidden for LiteRT-LM".into())
+        }
+
+        fn set(&self, _key_name: &str, _key_value: &str) -> Result<(), String> {
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Err("credential access is forbidden for LiteRT-LM".into())
         }
     }
 
@@ -4119,6 +4158,55 @@ mod tests {
         let staged: InferenceConfig =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(!staged.confirmed);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn litert_local_setup_never_accesses_or_promotes_credentials() {
+        let root = unique_test_root("litert-keyless");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("inference.json");
+        let store = std::sync::Arc::new(RejectingCredentialStore::default());
+        let mut cfg = InferenceConfig {
+            kind: SourceKind::Custom,
+            confirmed: false,
+            model: Some("gemma4-12b-gpu".into()),
+            host: Some("http://127.0.0.1:9379".into()),
+            engine: Some("litert_lm".into()),
+        };
+
+        stage_pending_inference_config_at(&cfg, Some("must-be-ignored"), store.as_ref(), &path)
+            .unwrap();
+        {
+            let mut rollback =
+                PendingInferenceRollback::at_path_with_store(&cfg, path.clone(), store.clone());
+            assert!(!rollback.staged_credential_present().unwrap());
+            rollback.confirm(&mut cfg).unwrap();
+        }
+        assert!(cfg.confirmed);
+        discard_pending_inference_setup_at(&path, store.as_ref()).unwrap();
+        assert_eq!(store.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+        cfg.confirmed = false;
+        stage_pending_inference_config_at(&cfg, None, store.as_ref(), &path).unwrap();
+        {
+            let _rollback =
+                PendingInferenceRollback::at_path_with_store(&cfg, path.clone(), store.clone());
+        }
+        assert!(!path.exists());
+        assert_eq!(store.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+
+        let mut other_provider = cfg.clone();
+        other_provider.confirmed = false;
+        other_provider.engine = Some("lmstudio".into());
+        assert!(stage_pending_inference_config_at(
+            &other_provider,
+            Some("provider-key"),
+            store.as_ref(),
+            &path,
+        )
+        .is_err());
+        assert_eq!(store.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
         std::fs::remove_dir_all(root).unwrap();
     }
 
