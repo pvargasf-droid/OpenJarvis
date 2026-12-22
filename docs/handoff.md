@@ -26,6 +26,7 @@
 | `b323323` | Add explicit, one-shot MCP tool discovery over stdio and Streamable HTTP; results remain ungranted metadata. |
 | `f13afbd` | Add desktop Settings controls for managed MCP create/edit/remove, one-shot discovery, confirmed per-tool grants, and backend restart notices. |
 | `cc9bf4e` | Harden M3: native grant changes accept only previously discovered names; ordinary save cannot forge discovery or grant updates; Settings now has confirmed permission updates and revoke-all. |
+| pending | Verify the custom-protocol desktop build and perform an isolated read-only Pendientes chat against local LiteRT-LM. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
@@ -53,6 +54,8 @@ Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurr
 - M3 Settings tests cover disabled-by-default records, URL/argument credential rejection, transport-edit grant revocation, and allow-list-only activation. The Settings surface is Tauri-only; changes require explicit discovery and an activation confirmation, and the UI warns that the backend must restart. No live server was used.
 - M3 frontend checks: `npm test` — 172 passed; `npm run build` passed. Vite emitted its existing large-chunk and ineffective-dynamic-import advisories.
 - M3 permission hardening tests prove ordinary save cannot replace stored discovery/grants, grant updates reject undiscovered names, and disable revokes all grants. Settings keeps selection changes as a draft until explicit confirmation; changing transport clears draft grants. Full native tests passed: 63 tests, including the pre-existing loopback test under escalation.
+- M4 verified the embedded-frontend Tauri binary with `cargo build --locked --offline --jobs 2 --features custom-protocol` and `npm run build:tauri`. An isolated backend on `127.0.0.1:8010` used LiteRT-LM `gemma4-12b-gpu`, the fork source tree, private temporary HOME/config, and only `pendientes_listar` in both `tools.enabled` and the managed grant. The real chat returned HTTP 200; the sanitized trace had exactly one tool call, `pendientes_listar`, and its aggregate `total` was 0. No titles, IDs, or task contents were emitted or recorded in docs. Trace file: `/private/tmp/oj-mcp-m4.JiSGXW/config/traces.db` (contains private task data; keep local).
+- The desktop UI was not launched: unrelated process PID 87823 already owns `127.0.0.1:8000`, the desktop's fixed backend port. It was left untouched to avoid connecting the test app to a user's service. The custom-protocol build is verified, but manual desktop Settings UI remains unverified. LiteRT `/v1/models` returned the requested model; its `/v1/info` endpoint returned 404.
 - Local LiteRT synthetic tool round-trip and local Pendientes read-only web checks used real loopback services. No upstream service or remote model was used.
 
 ## TDD and verification commands
@@ -81,10 +84,9 @@ Do not install dependencies or models as part of a verification run unless separ
 
 ## Immediate Next Steps
 
-1. Define the Pending-task UI scope before implementation: read-only listing, filters/pagination, and how the user selects which pending items to show. Keep this separate from task creation/completion.
-2. Reproduce the trace-input/metadata discrepancy with redacted synthetic query values and determine whether UI state or trace instrumentation is responsible.
-3. If adding behavior, use strict RED/GREEN/refactor and extend the `include_tools` plus `tools.enabled` allow-list tests. Re-run relevant checks and `git diff --check`.
-4. M2 should use the exact managed registry field contract above; it must not rewrite legacy `config.toml`, connect during save, or persist secrets.
+1. Manually inspect the Tauri Settings UI only when the desktop's fixed port 8000 is free or the app has an explicitly isolated supported API-port override. Never reuse the current unrelated listener.
+2. If adding future behavior, use strict RED/GREEN/refactor and extend the `include_tools` plus `tools.enabled` allow-list tests. Re-run relevant checks and `git diff --check`.
+3. Keep the managed registry separate from legacy `config.toml`; never connect during save or persist credentials.
 
 ## Relevant code
 
