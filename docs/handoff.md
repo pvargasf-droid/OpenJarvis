@@ -4,7 +4,7 @@
 
 ## Current State Summary
 
-- Personal fork only, current child branch `feat/mcp-01-runtime-wiring`; M1 loader contract is committed as `7f0199c` on its parent `feat/mcp-01-permissions`. No remote delivery is authorized.
+- Personal fork only, current child branch `feat/mcp-04-validation`; M1 loader contract is committed as `7f0199c` on its parent `feat/mcp-01-permissions`. No remote delivery is authorized.
 - LiteRT-LM is registered as a native engine. Desktop Setup and Settings expose LiteRT-LM, discover chat models from its local OpenAI-compatible `/v1/models`, and preserve explicit engine/model selection. Explicit LiteRT startup does not substitute Ollama.
 - Keyless LiteRT desktop setup/connect avoids reading or migrating cloud credentials and omits `LITERT_LM_API_KEY` from the spawned backend environment. Other providers retain their credential flow.
 - The active follow-up is a scoped MCP UI for read-only Pending tasks. The only tested Pendientes tool was `pendientes_listar`; no create/complete tool should be enabled or surfaced without separate authorization.
@@ -26,7 +26,7 @@
 | `b323323` | Add explicit, one-shot MCP tool discovery over stdio and Streamable HTTP; results remain ungranted metadata. |
 | `f13afbd` | Add desktop Settings controls for managed MCP create/edit/remove, one-shot discovery, confirmed per-tool grants, and backend restart notices. |
 | `cc9bf4e` | Harden M3: native grant changes accept only previously discovered names; ordinary save cannot forge discovery or grant updates; Settings now has confirmed permission updates and revoke-all. |
-| pending | Verify the custom-protocol desktop build and perform an isolated read-only Pendientes chat against local LiteRT-LM. |
+| `49c838a` | Verify the isolated read-only Pendientes chat against local LiteRT-LM; see M4 evidence below for the corrected actual-store test. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
@@ -54,8 +54,8 @@ Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurr
 - M3 Settings tests cover disabled-by-default records, URL/argument credential rejection, transport-edit grant revocation, and allow-list-only activation. The Settings surface is Tauri-only; changes require explicit discovery and an activation confirmation, and the UI warns that the backend must restart. No live server was used.
 - M3 frontend checks: `npm test` — 172 passed; `npm run build` passed. Vite emitted its existing large-chunk and ineffective-dynamic-import advisories.
 - M3 permission hardening tests prove ordinary save cannot replace stored discovery/grants, grant updates reject undiscovered names, and disable revokes all grants. Settings keeps selection changes as a draft until explicit confirmation; changing transport clears draft grants. Full native tests passed: 63 tests, including the pre-existing loopback test under escalation.
-- M4 verified the embedded-frontend Tauri binary with `cargo build --locked --offline --jobs 2 --features custom-protocol` and `npm run build:tauri`. An isolated backend on `127.0.0.1:8010` used LiteRT-LM `gemma4-12b-gpu`, the fork source tree, private temporary HOME/config, and only `pendientes_listar` in both `tools.enabled` and the managed grant. The real chat returned HTTP 200; the sanitized trace had exactly one tool call, `pendientes_listar`, and its aggregate `total` was 0. No titles, IDs, or task contents were emitted or recorded in docs. Trace file: `/private/tmp/oj-mcp-m4.JiSGXW/config/traces.db` (contains private task data; keep local).
-- The desktop UI was not launched: unrelated process PID 87823 already owns `127.0.0.1:8000`, the desktop's fixed backend port. It was left untouched to avoid connecting the test app to a user's service. The custom-protocol build is verified, but manual desktop Settings UI remains unverified. LiteRT `/v1/models` returned the requested model; its `/v1/info` endpoint returned 404.
+- M4 verified the embedded-frontend Tauri binary with `cargo build --locked --offline --jobs 2 --features custom-protocol` and `npm run build:tauri`. An isolated backend on `127.0.0.1:8010` used LiteRT-LM `gemma4-12b-gpu`, the fork source tree, private temporary HOME/config, and only `pendientes_listar` in both `tools.enabled` and the managed grant. A real LiteRT chat returned HTTP 200; its sanitized trace showed one tool call with `status=completed` and `limit=1`, and the model returned aggregate total `4`. A separate direct MCP call with the same arguments returned total `4` and one item in the page. Only aggregate counts and argument fields were inspected; no titles, IDs, or task contents were emitted. For the MCP child only, the isolated managed command uses `/usr/bin/env HOME=<user-home> .../pendientes-mcp`; OpenJarvis itself retains the temporary HOME/config. This lets the read-only list tool access the actual local store without changing app preferences. Trace file: `/private/tmp/oj-mcp-m4.JiSGXW/config/traces.db` (contains private task data; keep local).
+- The desktop UI is available as a temporary app copy at `/private/tmp/oj-mcp-m4-desktop/OpenJarvis LiteRT Test.app`. Its copied Tauri source changes only the test build's fixed API port from 8000 to 8010; the app has a distinct bundle identifier, an embedded frontend, updater disabled in the copied config, an ad-hoc signature, private HOME/config, the fork root, and offline flags. It was launched for manual Settings UI inspection. The unrelated process on port 8000 remains untouched. LiteRT `/v1/models` returned the requested model and `/v1/info` returned engine `litert_lm`, model `gemma4-12b-gpu`.
 - Local LiteRT synthetic tool round-trip and local Pendientes read-only web checks used real loopback services. No upstream service or remote model was used.
 
 ## TDD and verification commands
@@ -84,7 +84,7 @@ Do not install dependencies or models as part of a verification run unless separ
 
 ## Immediate Next Steps
 
-1. Manually inspect the Tauri Settings UI only when the desktop's fixed port 8000 is free or the app has an explicitly isolated supported API-port override. Never reuse the current unrelated listener.
+1. Manually inspect the already-running temporary Tauri app at `/private/tmp/oj-mcp-m4-desktop/OpenJarvis LiteRT Test.app`; its copied build connects only to isolated API port 8010. Do not launch the normal 8000-port app.
 2. If adding future behavior, use strict RED/GREEN/refactor and extend the `include_tools` plus `tools.enabled` allow-list tests. Re-run relevant checks and `git diff --check`.
 3. Keep the managed registry separate from legacy `config.toml`; never connect during save or persist credentials.
 
