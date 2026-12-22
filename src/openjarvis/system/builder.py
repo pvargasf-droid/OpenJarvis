@@ -531,6 +531,27 @@ class SystemBuilder:
             except (OSError, UnicodeError, ValueError, TypeError) as exc:
                 logger.warning("Failed to parse MCP server config: %s", exc)
 
+        try:
+            from openjarvis.mcp.loader import load_managed_mcp_tools
+
+            has_outer_allowlist = (
+                self._tool_names is not None
+                or bool(config.tools.enabled)
+                or bool(config.agent.tools)
+            )
+            managed_tools, managed_clients = load_managed_mcp_tools(
+                allowed_names=set(tool_names) if has_outer_allowlist else None,
+                reserved_names={tool.spec.name for tool in tools},
+            )
+            self._mcp_tools.extend(managed_tools)
+            self._mcp_clients.extend(managed_clients)
+            existing_names = {tool.spec.name for tool in tools}
+            tools.extend(
+                tool for tool in managed_tools if tool.spec.name not in existing_names
+            )
+        except Exception as exc:
+            logger.warning("Failed to load managed MCP tools: %s", exc)
+
         return tools
 
     @staticmethod

@@ -319,6 +319,15 @@ def load_managed_mcp_tools(
         return [], []
     from types import SimpleNamespace
 
-    return load_mcp_tools_from_config(
+    tools, clients = load_mcp_tools_from_config(
         SimpleNamespace(enabled=True, servers=managed_servers)
     )
+    discovered_counts = Counter(tool.spec.name for tool in tools)
+    unique_tools = [
+        tool
+        for tool in tools
+        if discovered_counts[tool.spec.name] == 1 and tool.spec.name not in reserved
+    ]
+    if len(unique_tools) != len(tools):
+        logger.warning("Skipping duplicate or built-in managed MCP tool names")
+    return unique_tools, clients

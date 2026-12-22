@@ -395,3 +395,28 @@ class TestStringConfig:
         mock_transport_cls.assert_called_once_with(
             url="http://localhost:8080/mcp", token=None
         )
+
+
+def test_system_builder_loads_managed_tools_under_configured_outer_allowlist():
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.system import SystemBuilder
+
+    config = JarvisConfig()
+    config.tools.enabled = "alpha"
+    config.tools.mcp.enabled = False
+    builder = SystemBuilder(config)
+    managed_tool = _make_mock_tool("alpha")
+    client = MagicMock()
+
+    with patch(
+        "openjarvis.mcp.loader.load_managed_mcp_tools",
+        return_value=([managed_tool], [client]),
+    ) as managed_loader:
+        tools = builder._resolve_tools(config, None, "", None)
+
+    assert [tool.spec.name for tool in tools] == ["alpha"]
+    assert builder._mcp_tools == [managed_tool]
+    assert builder._mcp_clients == [client]
+    managed_loader.assert_called_once_with(
+        allowed_names={"alpha"}, reserved_names=set()
+    )

@@ -1,10 +1,10 @@
 # OpenJarvis LiteRT-LM and MCP UI Handoff
 
-**Audience:** Claude Code and other coding agents. This is the tracked source of truth for the current fork work. The root `CLAUDE.md` and `.claude/` are ignored; no repo-local Claude instruction file was added.
+**Audience:** Claude Code and other coding agents. This is the tracked source of truth for the current fork work. The root `CLAUDE.md` and `.claude/` are ignored; root `AGENTS.md` points here rather than duplicating this handoff.
 
 ## Current State Summary
 
-- Personal fork only, branch `feat/litert-lm`, current commit `e519e02`.
+- Personal fork only, current child branch `feat/mcp-01-runtime-wiring`; M1 loader contract is committed as `7f0199c` on its parent `feat/mcp-01-permissions`. No remote delivery is authorized.
 - LiteRT-LM is registered as a native engine. Desktop Setup and Settings expose LiteRT-LM, discover chat models from its local OpenAI-compatible `/v1/models`, and preserve explicit engine/model selection. Explicit LiteRT startup does not substitute Ollama.
 - Keyless LiteRT desktop setup/connect avoids reading or migrating cloud credentials and omits `LITERT_LM_API_KEY` from the spawned backend environment. Other providers retain their credential flow.
 - The active follow-up is a scoped MCP UI for read-only Pending tasks. The only tested Pendientes tool was `pendientes_listar`; no create/complete tool should be enabled or surfaced without separate authorization.
@@ -19,6 +19,9 @@
 | `db72634` | Reject reuse of an unverified stale API backend for explicit LiteRT. |
 | `3b24ff8` | Keep keyless LiteRT setup/connect credential-free. |
 | `e519e02` | Omit LiteRT credential reads and key environment values during backend spawn. |
+| `a518119` | Add the tracked agent handoff. |
+| `7f0199c` | Add a default-deny loader for explicitly granted managed MCP records. |
+| Current child branch `feat/mcp-01-runtime-wiring` | Wire managed grants into `jarvis serve` and `SystemBuilder`; M1 runtime slice. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
@@ -28,15 +31,19 @@ Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurr
 - `/v1/models` discovery and explicit engine/model selection depend on the server being reachable. When the selected LiteRT server is unavailable, fail with an actionable error; never silently fall back to Ollama.
 - Desktop cold setup/save-connect was not fully verified end-to-end. A signed isolated desktop build and native tests were verified, but this is distinct from the later successful web chat checks.
 - For MCP least privilege, apply both filters: the MCP server entry's `include_tools` and OpenJarvis `tools.enabled`. In the isolated Pendientes test both named only `pendientes_listar`; MCP discovery and the agent build each exposed exactly that one tool.
+- M1's separate managed registry contract is `~/.openjarvis/mcp-managed.json`, a top-level array whose records carry `id`, `name`, `managed`, `enabled`, `granted_tools`, and exactly one stdio (`command` plus string `args`) or Streamable HTTP (`url`) transport. Python loads a managed record only for literal `managed: true`, literal `enabled: true`, and a non-empty valid grant list. Invalid entries are skipped before transport construction. `discovered_tools` is metadata only and never grants access.
+- Managed records are separate from legacy `config.tools.mcp.servers`: missing `managed` in the new registry fails closed; the legacy loader's historical empty `include_tools` behavior remains unchanged. Built-in names, duplicate server identities, and duplicate managed tool grants are rejected before connections. An explicit outer tool allow-list only narrows grants; it cannot expand them.
 - Temporary MCP GUI testing used an isolated OpenJarvis HOME/config and the local Pendientes stdio binary with read-only list access. It did not write app preferences. Keep all task titles, IDs, and contents out of docs, logs, and screenshots.
 - A later web smoke test reported successful natural-language and paginated list queries. Repeated calls showed a mismatch between trace inputs and tool metadata; investigate that observability discrepancy before relying on traces as proof of exact arguments.
 - Synthetic filesystem tests used temporary fixture files and direct tool execution. They verified allowed reads and denied out-of-scope read/write, not model reasoning. Unit/regression tests often use mocks; they are not live model tests.
 
 ## Verification evidence
 
-- Backend engine/config suite: `PYTHONPATH=src python -m pytest -q -m 'not live' tests/engine tests/core/test_config.py tests/core/test_config_key_validation.py` — 739 passed, 26 skipped, 4 excluded. Live Gemma.cpp coverage was excluded because weights were unavailable.
+- Pre-M1 backend engine/config suite: `PYTHONPATH=src python -m pytest -q -m 'not live' tests/engine tests/core/test_config.py tests/core/test_config_key_validation.py` — 739 passed, 26 skipped, 4 excluded. Live Gemma.cpp coverage was excluded because weights were unavailable.
+- M1 backend: `PYTHONPATH=src ../.venv-regression/bin/python -m pytest -q tests/mcp tests/engine -m 'not live'` — 860 passed, 26 skipped, 4 deselected. `tests/cli/test_serve_tools.py` — 11 passed, 1 skipped.
 - Desktop frontend: `npm test` — 167 tests passed; `npm run build` passed for D1/D2.
 - Native Tauri: offline Rust suite passed (51 tests for D3 build; 53 after the keyless spawn guard). Run the current suite below rather than relying on historical counts.
+- M1 managed-loader unit tests use mocked MCP clients/transports and synthetic registry files; they verify denied states do not construct a transport. No live MCP server was used for M1.
 - Local LiteRT synthetic tool round-trip and local Pendientes read-only web checks used real loopback services. No upstream service or remote model was used.
 
 ## TDD and verification commands
@@ -68,6 +75,7 @@ Do not install dependencies or models as part of a verification run unless separ
 1. Define the Pending-task UI scope before implementation: read-only listing, filters/pagination, and how the user selects which pending items to show. Keep this separate from task creation/completion.
 2. Reproduce the trace-input/metadata discrepancy with redacted synthetic query values and determine whether UI state or trace instrumentation is responsible.
 3. If adding behavior, use strict RED/GREEN/refactor and extend the `include_tools` plus `tools.enabled` allow-list tests. Re-run relevant checks and `git diff --check`.
+4. M2 should use the exact managed registry field contract above; it must not rewrite legacy `config.toml`, connect during save, or persist secrets.
 
 ## Relevant code
 

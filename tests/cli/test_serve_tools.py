@@ -53,6 +53,89 @@ def test_serve_defaults_tools_when_no_selection_is_configured():
     assert explicit is False
 
 
+def test_serve_loads_managed_tools_with_only_explicit_outer_allowlist():
+    from unittest.mock import MagicMock, patch
+
+    from openjarvis.cli.serve import _load_serve_mcp_tools
+
+    legacy_tool = MagicMock()
+    legacy_tool.spec.name = "legacy"
+    granted_tool = MagicMock()
+    granted_tool.spec.name = "alpha"
+    legacy_client = MagicMock()
+    managed_client = MagicMock()
+    config = JarvisConfig()
+    config.tools.enabled = "alpha"
+    config._config_dir = "/tmp/openjarvis-config"
+
+    with (
+        patch(
+            "openjarvis.mcp.loader.load_mcp_tools_from_config",
+            return_value=([legacy_tool], [legacy_client]),
+        ),
+        patch(
+            "openjarvis.mcp.loader.load_managed_mcp_tools",
+            return_value=([granted_tool], [managed_client]),
+        ) as managed_loader,
+    ):
+        tools, clients = _load_serve_mcp_tools(config)
+
+    assert [tool.spec.name for tool in tools] == ["legacy", "alpha"]
+    assert clients == [legacy_client, managed_client]
+    managed_loader.assert_called_once_with(
+        allowed_names={"alpha"}, reserved_names={"legacy"}
+    )
+
+
+def test_serve_does_not_require_user_config_rewrite_for_granted_managed_tools():
+    from unittest.mock import MagicMock, patch
+
+    from openjarvis.cli.serve import _load_serve_mcp_tools
+
+    granted_tool = MagicMock()
+    granted_tool.spec.name = "alpha"
+    managed_client = MagicMock()
+    config = JarvisConfig()
+
+    with (
+        patch(
+            "openjarvis.mcp.loader.load_mcp_tools_from_config",
+            return_value=([], []),
+        ),
+        patch(
+            "openjarvis.mcp.loader.load_managed_mcp_tools",
+            return_value=([granted_tool], [managed_client]),
+        ) as managed_loader,
+    ):
+        tools, clients = _load_serve_mcp_tools(config)
+
+    assert [tool.spec.name for tool in tools] == ["alpha"]
+    assert clients == [managed_client]
+    managed_loader.assert_called_once_with(allowed_names=None, reserved_names=set())
+
+
+def test_serve_tool_builder_intersects_managed_tools_with_explicit_tool_names():
+    from unittest.mock import MagicMock
+
+    from openjarvis.cli.serve import _build_serve_tools
+
+    config = JarvisConfig()
+    config.tools.enabled = "alpha"
+    alpha = MagicMock()
+    alpha.spec.name = "alpha"
+    beta = MagicMock()
+    beta.spec.name = "beta"
+
+    tools = _build_serve_tools(
+        config,
+        engine=MagicMock(),
+        model_name="test-model",
+        managed_mcp_tools=[alpha, beta],
+    )
+
+    assert [tool.spec.name for tool in tools] == ["alpha"]
+
+
 def test_cors_environment_overrides_configured_defaults(monkeypatch):
     monkeypatch.setenv(
         "OPENJARVIS_CORS_ORIGINS",

@@ -66,6 +66,38 @@ def _resolve_allowed_tools(config: object) -> tuple[set[str], bool]:
     return allowed, True
 
 
+def _load_serve_mcp_tools(config: object) -> tuple[list, list]:
+    """Load legacy tools and explicitly granted managed MCP tools for serve."""
+    from openjarvis.mcp.loader import (
+        load_managed_mcp_tools,
+        load_mcp_tools_from_config,
+    )
+
+    tools = []
+    clients = []
+    try:
+        legacy_tools, legacy_clients = load_mcp_tools_from_config(
+            config.tools.mcp, config_dir=config._config_dir
+        )
+        tools.extend(legacy_tools)
+        clients.extend(legacy_clients)
+    except Exception as exc:
+        logger.warning("Managed-agent legacy MCP tools failed to load: %s", exc)
+
+    allowed, explicitly_configured = _resolve_allowed_tools(config)
+    try:
+        managed_tools, managed_clients = load_managed_mcp_tools(
+            allowed_names=allowed if explicitly_configured else None,
+            reserved_names={tool.spec.name for tool in tools},
+        )
+        tools.extend(managed_tools)
+        clients.extend(managed_clients)
+    except Exception as exc:
+        logger.warning("Managed MCP tools failed to load: %s", exc)
+
+    return tools, clients
+
+
 def _inject_serve_tool_deps(
     tools: list,
     *,
@@ -418,14 +450,7 @@ def serve(
     resolved_tools: list = []
     managed_mcp_tools: list = []
     mcp_clients: list = []
-    try:
-        from openjarvis.mcp.loader import load_mcp_tools_from_config
-
-        managed_mcp_tools, mcp_clients = load_mcp_tools_from_config(
-            config.tools.mcp, config_dir=config._config_dir
-        )
-    except Exception as exc:
-        logger.warning("Managed-agent MCP tools failed to load: %s", exc)
+    managed_mcp_tools, mcp_clients = _load_serve_mcp_tools(config)
 
     if agent_key:
         try:
