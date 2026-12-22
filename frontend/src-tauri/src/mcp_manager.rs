@@ -3,6 +3,7 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const REGISTRY_FILE: &str = "mcp-managed.json";
@@ -185,7 +186,11 @@ fn validate_server(server: &ManagedServer) -> Result<(), String> {
 
 fn safe_url(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
+    let authority = value
+        .split_once("://")
+        .map(|(_, rest)| rest.split('/').next().unwrap_or(""));
     (lower.starts_with("http://") || lower.starts_with("https://"))
+        && authority.is_some_and(|host| !host.is_empty() && !host.contains(char::is_whitespace))
         && !value.contains('@')
         && !value.contains('?')
         && !value.contains('#')
@@ -223,6 +228,237 @@ fn new_id() -> String {
     )
 }
 
+fn parse_tool_names(body: &str) -> Result<Vec<String>, String> {
+    let mut candidates = vec![body];
+    if body.lines().any(|line| line.starts_with("data:")) {
+        candidates = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:").map(str::trim))
+            .collect();
+    }
+    for candidate in candidates {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate) else {
+            continue;
+        };
+        let Some(tools) = value
+            .get("result")
+            .and_then(|r| r.get("tools"))
+            .and_then(|t| t.as_array())
+        else {
+            continue;
+        };
+        if tools.len() > 256 {
+            return Err("MCP server returned too many tools".into());
+        }
+        let mut names = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let Some(name) = tool.get("name").and_then(|n| n.as_str()) else {
+                return Err("MCP server returned a tool without a name".into());
+            };
+            if name.is_empty() || name.len() > 128 || names.iter().any(|existing| existing == name)
+            {
+                return Err("MCP server returned invalid or duplicate tool names".into());
+            }
+            names.push(name.to_string());
+        }
+        return Ok(names);
+    }
+    Err("MCP server did not return a tools/list result".into())
+}
+
+fn initialize_message() -> serde_json::Value {
+    serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"OpenJarvis Desktop","version":"1.0"}
+    }})
+}
+
+fn list_tools_message() -> serde_json::Value {
+    serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}})
+}
+
+fn selected_protocol_version(body: &str) -> Result<String, String> {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|json| {
+            (json.get("id")?.as_u64()? == 1).then(|| {
+                json.get("result")?
+                    .get("protocolVersion")?
+                    .as_str()
+                    .map(str::to_string)
+            })?
+        })
+        .ok_or_else(|| "MCP initialize response was invalid".into())
+}
+
+async fn discover_stdio(server: &ManagedServer) -> Result<Vec<String>, String> {
+    use tokio::io::{AsyncWriteExt, BufReader};
+    use tokio::process::Command;
+    let mut child = Command::new(&server.command)
+        .args(&server.args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "MCP command could not be started".to_string())?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or("MCP command input is unavailable")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("MCP command output is unavailable")?;
+    let mut writer = stdin;
+    let mut reader = BufReader::new(stdout);
+    let initialize = format!("{}\n", initialize_message());
+    writer
+        .write_all(initialize.as_bytes())
+        .await
+        .map_err(|_| "MCP initialize request failed".to_string())?;
+    writer
+        .flush()
+        .await
+        .map_err(|_| "MCP initialize request failed".to_string())?;
+    let init_response = read_jsonrpc_line(&mut reader).await?;
+    selected_protocol_version(&init_response)?;
+    writer
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+        .await
+        .map_err(|_| "MCP initialization failed".to_string())?;
+    writer
+        .write_all(format!("{}\n", list_tools_message()).as_bytes())
+        .await
+        .map_err(|_| "MCP tools/list request failed".to_string())?;
+    writer
+        .flush()
+        .await
+        .map_err(|_| "MCP tools/list request failed".to_string())?;
+    let line = read_jsonrpc_line(&mut reader).await?;
+    let names = parse_tool_names(&line)?;
+    let _ = child.kill().await;
+    Ok(names)
+}
+
+async fn read_jsonrpc_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+) -> Result<String, String> {
+    use tokio::io::AsyncBufReadExt;
+    let mut line = String::new();
+    tokio::time::timeout(Duration::from_secs(12), reader.read_line(&mut line))
+        .await
+        .map_err(|_| "MCP server timed out".to_string())?
+        .map_err(|_| "MCP server response could not be read".to_string())?;
+    if line.trim().is_empty() {
+        return Err("MCP server returned an empty response".into());
+    }
+    Ok(line)
+}
+
+async fn http_post(
+    client: &reqwest::Client,
+    url: &str,
+    body: serde_json::Value,
+    session: Option<&str>,
+    protocol_version: Option<&str>,
+) -> Result<(String, Option<String>), String> {
+    let mut request = client
+        .post(url)
+        .json(&body)
+        .header("accept", "application/json, text/event-stream");
+    if let Some(session) = session {
+        request = request.header("mcp-session-id", session);
+    }
+    if let Some(version) = protocol_version {
+        request = request.header("mcp-protocol-version", version);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|_| "MCP HTTP request failed".to_string())?;
+    if !response.status().is_success() {
+        return Err("MCP HTTP endpoint rejected the request".into());
+    }
+    let session = response
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
+    let body = response
+        .text()
+        .await
+        .map_err(|_| "MCP HTTP response could not be read".to_string())?;
+    Ok((body, session))
+}
+
+async fn discover_http(server: &ManagedServer) -> Result<Vec<String>, String> {
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|_| "MCP HTTP client could not be created".to_string())?;
+    let (init_body, session) =
+        http_post(&client, &server.url, initialize_message(), None, None).await?;
+    if init_body.is_empty() {
+        return Err("MCP HTTP initialize response was empty".into());
+    }
+    let version = selected_protocol_version(&init_body)?;
+    let _ = http_post(
+        &client,
+        &server.url,
+        serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        session.as_deref(),
+        Some(&version),
+    )
+    .await?;
+    let (body, _) = http_post(
+        &client,
+        &server.url,
+        list_tools_message(),
+        session.as_deref(),
+        Some(&version),
+    )
+    .await?;
+    parse_tool_names(&body)
+}
+
+#[tauri::command]
+pub(crate) async fn mcp_discover_tools(id: String) -> Result<Vec<String>, String> {
+    let server = with_registry(
+        |registry| {
+            registry
+                .get(&id)
+                .cloned()
+                .ok_or("Managed MCP server was not found".into())
+        },
+        false,
+    )?;
+    validate_server(&server)?;
+    let names = if server.is_stdio() {
+        discover_stdio(&server).await?
+    } else {
+        discover_http(&server).await?
+    };
+    with_registry(
+        |registry| {
+            let current = registry
+                .get(&id)
+                .ok_or("Managed MCP server was removed during discovery")?;
+            if current.command != server.command
+                || current.args != server.args
+                || current.url != server.url
+            {
+                return Err(
+                    "Managed MCP connection changed during discovery; retry explicitly".into(),
+                );
+            }
+            registry.record_discovery(&id, names.clone())
+        },
+        true,
+    )?;
+    Ok(names)
+}
+
 #[tauri::command]
 pub(crate) fn mcp_registry_list() -> Result<Vec<ManagedServer>, String> {
     with_registry(|registry| Ok(registry.servers.clone()), false)
@@ -246,7 +482,9 @@ pub(crate) fn mcp_registry_remove(id: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{safe_url, validate_server, ManagedServer, ManagedServerRegistry};
+    use super::{
+        parse_tool_names, safe_url, validate_server, ManagedServer, ManagedServerRegistry,
+    };
 
     #[test]
     fn new_records_are_disabled_and_ungranted() {
@@ -317,5 +555,30 @@ mod tests {
         let loaded = ManagedServerRegistry::load(&path).unwrap();
         assert_eq!(loaded.servers.len(), 1);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn discovery_parses_only_tool_names_from_json_rpc_or_sse() {
+        let json = r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"pendientes_listar","description":"private description"}]}}"#;
+        let sse = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"pendientes_listar\"}]}}\n\n";
+        assert_eq!(parse_tool_names(json).unwrap(), ["pendientes_listar"]);
+        assert_eq!(parse_tool_names(sse).unwrap(), ["pendientes_listar"]);
+    }
+
+    #[test]
+    fn discovery_rejects_missing_or_duplicate_tool_names() {
+        assert!(parse_tool_names("{}").is_err());
+        let duplicate = r#"{"result":{"tools":[{"name":"x"},{"name":"x"}]}}"#;
+        assert!(parse_tool_names(duplicate).is_err());
+    }
+
+    #[tokio::test]
+    async fn one_shot_stdio_discovery_initializes_then_lists_names() {
+        let script = r#"while IFS= read -r request; do case "$request" in *'"id":1'*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"fixture","version":"1"}}}';; *tools/list*) echo '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"pendientes_listar"}]}}';; esac; done"#;
+        let server = ManagedServer::stdio("fixture", "/bin/sh", vec!["-c".into(), script.into()]);
+        assert_eq!(
+            super::discover_stdio(&server).await.unwrap(),
+            ["pendientes_listar"]
+        );
     }
 }
