@@ -7,6 +7,7 @@ use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::Mutex;
 
 mod inference_selection;
+mod mcp_manager;
 
 const OLLAMA_PORT: u16 = 11434;
 const JARVIS_PORT: u16 = 8000;
@@ -3534,6 +3535,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mcp_manager::mcp_registry_list,
+            mcp_manager::mcp_registry_save,
+            mcp_manager::mcp_registry_remove,
             get_setup_status,
             get_api_base,
             start_backend,

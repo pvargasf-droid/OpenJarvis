@@ -22,6 +22,7 @@
 | `a518119` | Add the tracked agent handoff. |
 | `7f0199c` | Add a default-deny loader for explicitly granted managed MCP records. |
 | `bd4db43` | Wire managed grants into `jarvis serve` and `SystemBuilder`; M1 runtime slice. |
+| pending | Add Tauri-only managed MCP registry CRUD with atomic JSON writes; new entries are disabled and ungranted, and transport edits revoke prior grants. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
@@ -44,6 +45,7 @@ Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurr
 - Desktop frontend: `npm test` — 167 tests passed; `npm run build` passed for D1/D2.
 - Native Tauri: offline Rust suite passed (51 tests for D3 build; 53 after the keyless spawn guard). Run the current suite below rather than relying on historical counts.
 - M1 managed-loader unit tests use mocked MCP clients/transports and synthetic registry files; they verify denied states do not construct a transport. No live MCP server was used for M1.
+- M2 registry tests use temporary JSON files and synthetic records. CRUD does not launch stdio commands or contact HTTP endpoints. Discovery and UI consent are still pending.
 - Local LiteRT synthetic tool round-trip and local Pendientes read-only web checks used real loopback services. No upstream service or remote model was used.
 
 ## TDD and verification commands
