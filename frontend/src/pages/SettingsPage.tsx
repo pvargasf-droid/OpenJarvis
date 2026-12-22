@@ -40,6 +40,7 @@ import {
   type MemoryStats,
 } from '../lib/api';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
+import { McpSettings } from '../components/McpSettings';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
 
@@ -750,6 +751,8 @@ export function SettingsPage() {
               <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
           </Section>
+
+          {isTauri() && <McpSettings />}
 
           {/* Memory */}
           <Section title="Memory">

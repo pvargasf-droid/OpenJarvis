@@ -24,6 +24,7 @@
 | `bd4db43` | Wire managed grants into `jarvis serve` and `SystemBuilder`; M1 runtime slice. |
 | `3d638c9` | Add Tauri-only managed MCP registry CRUD with atomic JSON writes; new entries are disabled and ungranted, and transport edits revoke prior grants. |
 | `b323323` | Add explicit, one-shot MCP tool discovery over stdio and Streamable HTTP; results remain ungranted metadata. |
+| pending | Add desktop Settings controls for managed MCP create/edit/remove, one-shot discovery, confirmed per-tool grants, and backend restart notices. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
@@ -48,6 +49,8 @@ Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurr
 - M1 managed-loader unit tests use mocked MCP clients/transports and synthetic registry files; they verify denied states do not construct a transport. No live MCP server was used for M1.
 - M2 registry tests use temporary JSON files and synthetic records. CRUD does not launch stdio commands or contact HTTP endpoints. UI consent is still pending.
 - M2 discovery tests use JSON/SSE fixtures and a synthetic stdio command. Discovery runs only through its explicit Tauri command, returns tool names only, and never grants or enables tools. No real MCP server or HTTP endpoint was contacted.
+- M3 Settings tests cover disabled-by-default records, URL/argument credential rejection, transport-edit grant revocation, and allow-list-only activation. The Settings surface is Tauri-only; changes require explicit discovery and an activation confirmation, and the UI warns that the backend must restart. No live server was used.
+- M3 frontend checks: `npm test` — 172 passed; `npm run build` passed. Vite emitted its existing large-chunk and ineffective-dynamic-import advisories.
 - Local LiteRT synthetic tool round-trip and local Pendientes read-only web checks used real loopback services. No upstream service or remote model was used.
 
 ## TDD and verification commands
