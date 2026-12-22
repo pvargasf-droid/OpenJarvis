@@ -21,7 +21,7 @@
 | `e519e02` | Omit LiteRT credential reads and key environment values during backend spawn. |
 | `a518119` | Add the tracked agent handoff. |
 | `7f0199c` | Add a default-deny loader for explicitly granted managed MCP records. |
-| Current child branch `feat/mcp-01-runtime-wiring` | Wire managed grants into `jarvis serve` and `SystemBuilder`; M1 runtime slice. |
+| `bd4db43` | Wire managed grants into `jarvis serve` and `SystemBuilder`; M1 runtime slice. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
