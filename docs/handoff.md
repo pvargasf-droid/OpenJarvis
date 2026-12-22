@@ -25,7 +25,7 @@
 | `3d638c9` | Add Tauri-only managed MCP registry CRUD with atomic JSON writes; new entries are disabled and ungranted, and transport edits revoke prior grants. |
 | `b323323` | Add explicit, one-shot MCP tool discovery over stdio and Streamable HTTP; results remain ungranted metadata. |
 | `f13afbd` | Add desktop Settings controls for managed MCP create/edit/remove, one-shot discovery, confirmed per-tool grants, and backend restart notices. |
-| pending | Harden M3: native grant changes accept only previously discovered names; ordinary save cannot forge discovery or grant updates; Settings now has confirmed permission updates and revoke-all. |
+| `cc9bf4e` | Harden M3: native grant changes accept only previously discovered names; ordinary save cannot forge discovery or grant updates; Settings now has confirmed permission updates and revoke-all. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
