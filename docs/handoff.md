@@ -86,7 +86,7 @@ Do not install dependencies or models as part of a verification run unless separ
 
 ## Immediate Next Steps
 
-1. Manually retest inline MCP confirmations in the already-running temporary Tauri app at `/private/tmp/oj-mcp-m5-inline-confirm/OpenJarvis MCP Confirm Test.app`; its copied build connects only to isolated API port 8010. Do not launch the normal 8000-port app.
+1. Desktop retest passed at 5fa76c5 on isolated port 8010: Discover tools displayed Confirm discovery and Cancel. Cancel preserved the grants. A second attempt with explicit confirmation rediscovered three tools; only pendientes_listar remained checked. No writes were invoked. Permission updates and removal were not exercised live. Consent assumes a trusted desktop webview; native grant validation checks stored discovery, not a user-gesture token. Restart the backend after permission changes.
 2. If adding future behavior, use strict RED/GREEN/refactor and extend the `include_tools` plus `tools.enabled` allow-list tests. Re-run relevant checks and `git diff --check`.
 3. Keep the managed registry separate from legacy `config.toml`; never connect during save or persist credentials.
 
