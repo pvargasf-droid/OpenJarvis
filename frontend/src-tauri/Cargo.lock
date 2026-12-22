@@ -2850,7 +2850,7 @@ dependencies = [
 
 [[package]]
 name = "openjarvis-desktop"
-version = "1.0.1"
+version = "1.0.5-litert.1"
 dependencies = [
  "dispatch",
  "keyring",

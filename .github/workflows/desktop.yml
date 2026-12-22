@@ -37,7 +37,23 @@ permissions:
   contents: write
 
 jobs:
+  guard-fork-release-version:
+    if: ${{ !inputs.signing_test && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Reject fork versions from the upstream release workflow
+        shell: bash
+        run: |
+          version=$(node -p "require('./frontend/package.json').version")
+          if [[ "$version" == *-litert.* ]]; then
+            echo "::error::Fork version $version must not use the upstream desktop release workflow. Build the personal fork locally instead."
+            exit 1
+          fi
+
   check-production-signing:
+    needs: [guard-fork-release-version]
     if: ${{ !inputs.signing_test && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     permissions: {}
