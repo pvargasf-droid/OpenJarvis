@@ -4,6 +4,7 @@ import {
   McpSettings,
   buildManagedServer,
   setManagedServerGrantState,
+  permissionActionLabel,
   validateMcpDraft,
   type McpDraft,
 } from './McpSettings';
@@ -50,5 +51,7 @@ describe('managed MCP settings', () => {
     const server = { ...buildManagedServer(stdioDraft, null), discovered_tools: ['pendientes_listar', 'pendientes_crear'] };
     expect(setManagedServerGrantState(server, true, ['pendientes_listar', 'not-discovered']).granted_tools).toEqual(['pendientes_listar']);
     expect(setManagedServerGrantState(server, false, ['pendientes_listar']).granted_tools).toEqual([]);
+    expect(permissionActionLabel(true)).toBe('Update permissions');
+    expect(permissionActionLabel(false)).toBe('Enable selected tools');
   });
 });

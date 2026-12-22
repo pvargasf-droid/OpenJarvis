@@ -105,6 +105,10 @@ impl ManagedServerRegistry {
                 server.enabled = false;
                 server.granted_tools.clear();
                 server.discovered_tools.clear();
+            } else {
+                server.enabled = old.enabled;
+                server.granted_tools = old.granted_tools.clone();
+                server.discovered_tools = old.discovered_tools.clone();
             }
             self.servers[index] = server;
         } else {
@@ -127,6 +131,41 @@ impl ManagedServerRegistry {
             .find(|s| s.id == id)
             .ok_or("Managed MCP server was removed")?;
         server.discovered_tools = names;
+        Ok(())
+    }
+
+    pub(crate) fn set_grants(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        grants: Vec<String>,
+    ) -> Result<(), String> {
+        let server = self
+            .servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .ok_or("Managed MCP server was not found")?;
+        if !enabled {
+            server.enabled = false;
+            server.granted_tools.clear();
+            return Ok(());
+        }
+        if grants.is_empty()
+            || grants.len() > server.discovered_tools.len()
+            || grants
+                .iter()
+                .any(|name| !server.discovered_tools.contains(name))
+        {
+            return Err("Grants must be selected from tools discovered for this server".into());
+        }
+        let mut unique = grants.clone();
+        unique.sort();
+        unique.dedup();
+        if unique.len() != grants.len() {
+            return Err("Duplicate managed MCP grants are not allowed".into());
+        }
+        server.granted_tools = grants;
+        server.enabled = true;
         Ok(())
     }
 }
@@ -480,6 +519,18 @@ pub(crate) fn mcp_registry_remove(id: String) -> Result<(), String> {
     )
 }
 
+#[tauri::command]
+pub(crate) fn mcp_registry_set_grants(
+    id: String,
+    enabled: bool,
+    granted_tools: Vec<String>,
+) -> Result<(), String> {
+    with_registry(
+        |registry| registry.set_grants(&id, enabled, granted_tools),
+        true,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -510,6 +561,57 @@ mod tests {
         assert!(!saved.enabled);
         assert!(saved.granted_tools.is_empty());
         assert!(saved.discovered_tools.is_empty());
+    }
+
+    #[test]
+    fn ordinary_save_cannot_forge_discovery_or_change_existing_grants() {
+        let mut registry = ManagedServerRegistry::default();
+        let server = ManagedServer::stdio("pending", "/app/mcp", vec![]);
+        let id = server.id.clone();
+        registry.save(server).unwrap();
+        registry
+            .record_discovery(&id, vec!["pendientes_listar".into()])
+            .unwrap();
+        let stored = registry
+            .servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .unwrap();
+        stored.enabled = true;
+        stored.granted_tools = vec!["pendientes_listar".into()];
+
+        let mut forged = registry.get(&id).unwrap().clone();
+        forged.granted_tools = vec!["pendientes_crear".into()];
+        forged.discovered_tools = vec!["pendientes_crear".into()];
+        registry.save(forged).unwrap();
+
+        let saved = registry.get(&id).unwrap();
+        assert!(saved.enabled);
+        assert_eq!(saved.granted_tools, ["pendientes_listar"]);
+        assert_eq!(saved.discovered_tools, ["pendientes_listar"]);
+    }
+
+    #[test]
+    fn grant_updates_require_discovered_names_and_disable_revokes_every_grant() {
+        let mut registry = ManagedServerRegistry::default();
+        let server = ManagedServer::stdio("pending", "/app/mcp", vec![]);
+        let id = server.id.clone();
+        registry.save(server).unwrap();
+        registry
+            .record_discovery(&id, vec!["pendientes_listar".into()])
+            .unwrap();
+
+        assert!(registry
+            .set_grants(&id, true, vec!["pendientes_crear".into()])
+            .is_err());
+        assert!(!registry.get(&id).unwrap().enabled);
+        registry
+            .set_grants(&id, true, vec!["pendientes_listar".into()])
+            .unwrap();
+        assert!(registry.get(&id).unwrap().enabled);
+        registry.set_grants(&id, false, vec![]).unwrap();
+        assert!(!registry.get(&id).unwrap().enabled);
+        assert!(registry.get(&id).unwrap().granted_tools.is_empty());
     }
 
     #[test]

@@ -25,6 +25,7 @@
 | `3d638c9` | Add Tauri-only managed MCP registry CRUD with atomic JSON writes; new entries are disabled and ungranted, and transport edits revoke prior grants. |
 | `b323323` | Add explicit, one-shot MCP tool discovery over stdio and Streamable HTTP; results remain ungranted metadata. |
 | `f13afbd` | Add desktop Settings controls for managed MCP create/edit/remove, one-shot discovery, confirmed per-tool grants, and backend restart notices. |
+| pending | Harden M3: native grant changes accept only previously discovered names; ordinary save cannot forge discovery or grant updates; Settings now has confirmed permission updates and revoke-all. |
 
 Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurrently for this work.
 
@@ -51,6 +52,7 @@ Do not push, open a PR, or change upstream. Do not run Ollama and LiteRT concurr
 - M2 discovery tests use JSON/SSE fixtures and a synthetic stdio command. Discovery runs only through its explicit Tauri command, returns tool names only, and never grants or enables tools. No real MCP server or HTTP endpoint was contacted.
 - M3 Settings tests cover disabled-by-default records, URL/argument credential rejection, transport-edit grant revocation, and allow-list-only activation. The Settings surface is Tauri-only; changes require explicit discovery and an activation confirmation, and the UI warns that the backend must restart. No live server was used.
 - M3 frontend checks: `npm test` — 172 passed; `npm run build` passed. Vite emitted its existing large-chunk and ineffective-dynamic-import advisories.
+- M3 permission hardening tests prove ordinary save cannot replace stored discovery/grants, grant updates reject undiscovered names, and disable revokes all grants. Settings keeps selection changes as a draft until explicit confirmation; changing transport clears draft grants. Full native tests passed: 63 tests, including the pre-existing loopback test under escalation.
 - Local LiteRT synthetic tool round-trip and local Pendientes read-only web checks used real loopback services. No upstream service or remote model was used.
 
 ## TDD and verification commands

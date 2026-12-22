@@ -4,6 +4,7 @@ import {
   listManagedMcpServers,
   removeManagedMcpServer,
   saveManagedMcpServer,
+  setManagedMcpGrants,
   type ManagedMcpServer,
 } from '../lib/mcp-manager';
 
@@ -59,6 +60,10 @@ export function setManagedServerGrantState(server: ManagedMcpServer, enabled: bo
   return { ...server, enabled, granted_tools: enabled ? grants : [] };
 }
 
+export function permissionActionLabel(enabled: boolean): string {
+  return enabled ? 'Update permissions' : 'Enable selected tools';
+}
+
 function panelStyle(): React.CSSProperties {
   return { background: 'var(--color-surface)', border: '1px solid var(--color-border)', color: 'var(--color-text)' };
 }
@@ -98,6 +103,14 @@ export function McpSettings() {
     setError('');
   };
 
+  const updateDraft = (next: McpDraft) => {
+    if (editingId && editingId !== 'new'
+      && (draft.transport !== next.transport || draft.command !== next.command || draft.argsText !== next.argsText || draft.url !== next.url)) {
+      setSelectedTools((current) => ({ ...current, [editingId]: [] }));
+    }
+    setDraft(next);
+  };
+
   const save = async () => {
     const problem = validateMcpDraft(draft);
     if (problem) { setError(problem); return; }
@@ -132,12 +145,19 @@ export function McpSettings() {
 
   const setEnabled = async (server: ManagedMcpServer, enable: boolean) => {
     const grants = enable ? selectedToolsFor(server) : [];
-    if (enable && !grants.length) { setError('Select at least one discovered tool before enabling this server.'); return; }
-    if (enable && !window.confirm(`Enable “${server.name}” for future backend starts with only these tools: ${grants.join(', ')}?`)) return;
+    if (enable && !grants.length && !server.enabled) { setError('Select at least one discovered tool before enabling this server.'); return; }
+    if (enable && !grants.length && server.enabled) {
+      if (!window.confirm(`No tools are selected. Revoke all grants and disable “${server.name}”?`)) return;
+      enable = false;
+    } else if (enable) {
+      const action = server.enabled ? 'Update permissions' : 'Enable';
+      if (!window.confirm(`${action} “${server.name}” for future backend starts with only these tools: ${grants.join(', ')}?`)) return;
+    } else if (!window.confirm(`Disable “${server.name}” and revoke all managed tool grants?`)) return;
     setBusy(true);
     setError('');
     try {
-      await saveManagedMcpServer(setManagedServerGrantState(server, enable, grants));
+      const next = setManagedServerGrantState(server, enable, grants);
+      await setManagedMcpGrants(server.id, next.enabled, next.granted_tools);
       setRestartNotice(true);
       await refresh();
     } catch (cause) {
@@ -206,7 +226,7 @@ export function McpSettings() {
                   </label>;
                 })}
               </div>
-              {!server.enabled && <button type="button" onClick={() => void setEnabled(server, true)} disabled={busy} className="mt-2 text-xs px-2 py-1 rounded cursor-pointer" style={inputStyle()}>Enable selected tools</button>}
+              <button type="button" onClick={() => void setEnabled(server, true)} disabled={busy} className="mt-2 text-xs px-2 py-1 rounded cursor-pointer" style={inputStyle()}>{permissionActionLabel(server.enabled)}</button>
             </fieldset>}
             {server.enabled && <button type="button" onClick={() => void setEnabled(server, false)} disabled={busy} className="mt-3 text-xs px-2 py-1 rounded cursor-pointer" style={inputStyle()}>Disable and revoke grants</button>}
           </article>
@@ -219,22 +239,22 @@ export function McpSettings() {
       {editingId !== null && <form className="mt-4 rounded-lg p-3 flex flex-col gap-3" style={{ border: '1px solid var(--color-border)' }} onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <h3 className="text-sm font-medium">{editingId === 'new' ? 'Add managed server' : 'Edit managed server'}</h3>
         <label className="text-xs flex flex-col gap-1">Name
-          <input aria-label="Server name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} className="rounded px-2 py-1.5" style={inputStyle()} />
+          <input aria-label="Server name" value={draft.name} onChange={(event) => updateDraft({ ...draft, name: event.target.value })} className="rounded px-2 py-1.5" style={inputStyle()} />
         </label>
         <label className="text-xs flex flex-col gap-1">Transport
-          <select aria-label="Transport" value={draft.transport} onChange={(event) => setDraft({ ...draft, transport: event.target.value as McpDraft['transport'] })} className="rounded px-2 py-1.5" style={inputStyle()}>
+          <select aria-label="Transport" value={draft.transport} onChange={(event) => updateDraft({ ...draft, transport: event.target.value as McpDraft['transport'] })} className="rounded px-2 py-1.5" style={inputStyle()}>
             <option value="stdio">Local command (stdio)</option><option value="http">Streamable HTTP</option>
           </select>
         </label>
         {draft.transport === 'stdio' ? <>
           <label className="text-xs flex flex-col gap-1">Executable path
-            <input aria-label="Executable path" value={draft.command} onChange={(event) => setDraft({ ...draft, command: event.target.value })} className="rounded px-2 py-1.5" style={inputStyle()} />
+            <input aria-label="Executable path" value={draft.command} onChange={(event) => updateDraft({ ...draft, command: event.target.value })} className="rounded px-2 py-1.5" style={inputStyle()} />
           </label>
           <label className="text-xs flex flex-col gap-1">Arguments (one per line; do not include credentials)
-            <textarea aria-label="Arguments" value={draft.argsText} onChange={(event) => setDraft({ ...draft, argsText: event.target.value })} rows={3} className="rounded px-2 py-1.5" style={inputStyle()} />
+            <textarea aria-label="Arguments" value={draft.argsText} onChange={(event) => updateDraft({ ...draft, argsText: event.target.value })} rows={3} className="rounded px-2 py-1.5" style={inputStyle()} />
           </label>
         </> : <label className="text-xs flex flex-col gap-1">Streamable HTTP URL (no credentials, query, or fragment)
-          <input aria-label="Streamable HTTP URL" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} className="rounded px-2 py-1.5" style={inputStyle()} />
+          <input aria-label="Streamable HTTP URL" value={draft.url} onChange={(event) => updateDraft({ ...draft, url: event.target.value })} className="rounded px-2 py-1.5" style={inputStyle()} />
         </label>}
         <p className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>Saving only stores settings. It does not run the command or contact the URL.</p>
         <div className="flex gap-2">

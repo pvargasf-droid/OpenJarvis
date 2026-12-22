@@ -3538,6 +3538,7 @@ pub fn run() {
             mcp_manager::mcp_registry_list,
             mcp_manager::mcp_registry_save,
             mcp_manager::mcp_registry_remove,
+            mcp_manager::mcp_registry_set_grants,
             mcp_manager::mcp_discover_tools,
             get_setup_status,
             get_api_base,

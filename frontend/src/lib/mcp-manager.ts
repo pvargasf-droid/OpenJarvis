@@ -24,5 +24,7 @@ export const saveManagedMcpServer = (server: ManagedMcpServer) =>
   invokeManager<void>('mcp_registry_save', { server });
 export const removeManagedMcpServer = (id: string) =>
   invokeManager<void>('mcp_registry_remove', { id });
+export const setManagedMcpGrants = (id: string, enabled: boolean, grantedTools: string[]) =>
+  invokeManager<void>('mcp_registry_set_grants', { id, enabled, grantedTools });
 export const discoverManagedMcpTools = (id: string) =>
   invokeManager<string[]>('mcp_discover_tools', { id });
