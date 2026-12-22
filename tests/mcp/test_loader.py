@@ -163,6 +163,25 @@ class TestLoaderFiltering:
         tools, _ = load_mcp_tools_from_config(cfg)
         assert [t.spec.name for t in tools] == ["alpha"]
 
+    def test_empty_include_tools_keeps_legacy_unrestricted_behavior(
+        self, _mock_mcp_stack
+    ):
+        """Legacy entries keep the historical meaning of an empty filter."""
+        from openjarvis.mcp.loader import load_mcp_tools_from_config
+
+        _mock_mcp_stack["provider"].return_value.discover.return_value = [
+            _fake_tool("alpha"),
+            _fake_tool("beta"),
+        ]
+        cfg = _make_mcp_cfg(
+            enabled=True,
+            servers=[{"name": "legacy", "url": "http://x", "include_tools": []}],
+        )
+
+        tools, _ = load_mcp_tools_from_config(cfg)
+
+        assert [tool.spec.name for tool in tools] == ["alpha", "beta"]
+
     def test_exclude_tools_per_server(self, _mock_mcp_stack):
         """Per-server exclude_tools drops the named tools."""
         from openjarvis.mcp.loader import load_mcp_tools_from_config
@@ -362,3 +381,184 @@ class TestLoaderServersFile:
 
         assert tools == []
         _mock_mcp_stack["http"].assert_not_called()
+
+
+def _write_managed_registry(tmp_path, servers):
+    path = tmp_path / "mcp-managed.json"
+    path.write_text(json.dumps(servers), encoding="utf-8")
+    return path
+
+
+class TestManagedLoader:
+    def test_missing_registry_does_not_connect(self, _mock_mcp_stack, tmp_path):
+        from openjarvis.mcp.loader import load_managed_mcp_tools
+
+        tools, clients = load_managed_mcp_tools(tmp_path / "missing.json")
+
+        assert tools == []
+        assert clients == []
+        _mock_mcp_stack["client"].assert_not_called()
+        _mock_mcp_stack["http"].assert_not_called()
+        _mock_mcp_stack["stdio"].assert_not_called()
+
+    @pytest.mark.parametrize(
+        "record",
+        [
+            {"id": "x", "name": "x", "command": "mcp"},
+            {
+                "id": "x",
+                "name": "x",
+                "managed": True,
+                "enabled": False,
+                "granted_tools": ["alpha"],
+                "command": "mcp",
+            },
+            {
+                "id": "x",
+                "name": "x",
+                "managed": True,
+                "enabled": True,
+                "granted_tools": [],
+                "command": "mcp",
+            },
+            {
+                "id": "x",
+                "name": "x",
+                "managed": True,
+                "enabled": True,
+                "granted_tools": "alpha",
+                "command": "mcp",
+            },
+        ],
+    )
+    def test_unmanaged_disabled_or_ungranted_record_does_not_connect(
+        self, _mock_mcp_stack, tmp_path, record
+    ):
+        from openjarvis.mcp.loader import load_managed_mcp_tools
+
+        path = _write_managed_registry(tmp_path, [record])
+
+        tools, clients = load_managed_mcp_tools(path)
+
+        assert tools == []
+        assert clients == []
+        _mock_mcp_stack["client"].assert_not_called()
+        _mock_mcp_stack["http"].assert_not_called()
+        _mock_mcp_stack["stdio"].assert_not_called()
+
+    @pytest.mark.parametrize("grants", [["", "alpha"], ["alpha", "alpha"], [3]])
+    def test_invalid_grants_do_not_connect(self, _mock_mcp_stack, tmp_path, grants):
+        from openjarvis.mcp.loader import load_managed_mcp_tools
+
+        record = {
+            "id": "x",
+            "name": "x",
+            "managed": True,
+            "enabled": True,
+            "granted_tools": grants,
+            "command": "mcp",
+        }
+
+        tools, clients = load_managed_mcp_tools(
+            _write_managed_registry(tmp_path, [record])
+        )
+
+        assert tools == []
+        assert clients == []
+        _mock_mcp_stack["stdio"].assert_not_called()
+
+    def test_only_granted_tools_are_returned(self, _mock_mcp_stack, tmp_path):
+        from openjarvis.mcp.loader import load_managed_mcp_tools
+
+        _mock_mcp_stack["provider"].return_value.discover.return_value = [
+            _fake_tool("alpha"),
+            _fake_tool("new_tool"),
+        ]
+        record = {
+            "id": "x",
+            "name": "x",
+            "managed": True,
+            "enabled": True,
+            "granted_tools": ["alpha"],
+            "discovered_tools": ["alpha"],
+            "command": "mcp",
+            "args": [],
+        }
+
+        tools, clients = load_managed_mcp_tools(
+            _write_managed_registry(tmp_path, [record])
+        )
+
+        assert [tool.spec.name for tool in tools] == ["alpha"]
+        assert len(clients) == 1
+        _mock_mcp_stack["stdio"].assert_called_once_with(command=["mcp"])
+
+    def test_outer_allowlist_never_widens_managed_grants(
+        self, _mock_mcp_stack, tmp_path
+    ):
+        from openjarvis.mcp.loader import load_managed_mcp_tools
+
+        record = {
+            "id": "x",
+            "name": "x",
+            "managed": True,
+            "enabled": True,
+            "granted_tools": ["alpha"],
+            "command": "mcp",
+        }
+
+        tools, clients = load_managed_mcp_tools(
+            _write_managed_registry(tmp_path, [record]), allowed_names={"beta"}
+        )
+
+        assert tools == []
+        assert clients == []
+        _mock_mcp_stack["stdio"].assert_not_called()
+
+    def test_builtin_name_collision_is_rejected_before_connecting(
+        self, _mock_mcp_stack, tmp_path
+    ):
+        from openjarvis.mcp.loader import load_managed_mcp_tools
+
+        record = {
+            "id": "x",
+            "name": "x",
+            "managed": True,
+            "enabled": True,
+            "granted_tools": ["calculator"],
+            "command": "mcp",
+        }
+
+        tools, clients = load_managed_mcp_tools(
+            _write_managed_registry(tmp_path, [record]),
+            reserved_names={"calculator"},
+        )
+
+        assert tools == []
+        assert clients == []
+        _mock_mcp_stack["stdio"].assert_not_called()
+
+    def test_duplicate_grants_across_servers_are_rejected_before_connecting(
+        self, _mock_mcp_stack, tmp_path
+    ):
+        from openjarvis.mcp.loader import load_managed_mcp_tools
+
+        records = [
+            {
+                "id": server_id,
+                "name": server_id,
+                "managed": True,
+                "enabled": True,
+                "granted_tools": ["alpha"],
+                "command": server_id,
+            }
+            for server_id in ("one", "two")
+        ]
+
+        tools, clients = load_managed_mcp_tools(
+            _write_managed_registry(tmp_path, records)
+        )
+
+        assert tools == []
+        assert clients == []
+        _mock_mcp_stack["stdio"].assert_not_called()

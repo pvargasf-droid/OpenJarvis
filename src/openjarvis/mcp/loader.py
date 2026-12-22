@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from openjarvis.core.types import ToolSpec  # noqa: F401
@@ -29,6 +31,8 @@ if TYPE_CHECKING:
     from openjarvis.tools._stubs import BaseTool
 
 logger = logging.getLogger(__name__)
+
+_MANAGED_REGISTRY_NAME = "mcp-managed.json"
 
 
 def load_mcp_tools_from_config(
@@ -162,3 +166,159 @@ def load_mcp_tools_from_config(
             continue
 
     return tools, clients
+
+
+def load_managed_mcp_tools(
+    registry_path: Optional[Path] = None,
+    *,
+    allowed_names: Optional[set[str]] = None,
+    reserved_names: Optional[set[str]] = None,
+) -> tuple[list["BaseTool"], list["MCPClient"]]:
+    """Load explicitly enabled managed MCP grants from the private registry.
+
+    The legacy ``config.tools.mcp.servers`` path intentionally retains its
+    historical behavior. Entries in ``mcp-managed.json`` are a separate,
+    default-deny contract: a record must be explicitly managed and enabled,
+    have a non-empty grant list, and describe exactly one supported transport
+    before any server connection is attempted.
+    """
+    if registry_path is None:
+        from openjarvis.core.paths import get_config_dir
+
+        registry_path = get_config_dir() / _MANAGED_REGISTRY_NAME
+
+    try:
+        raw_registry = Path(registry_path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], []
+    except (OSError, UnicodeError) as exc:
+        logger.warning("Failed to read managed MCP registry: %s", exc)
+        return [], []
+
+    try:
+        records = json.loads(raw_registry)
+    except (json.JSONDecodeError, TypeError) as exc:
+        logger.warning("Failed to parse managed MCP registry: %s", exc)
+        return [], []
+    if not isinstance(records, list):
+        logger.warning("Managed MCP registry must be a JSON array")
+        return [], []
+
+    # Loading built-ins before validating managed grants prevents an external
+    # server from shadowing an in-process tool with the same public name.
+    import openjarvis.tools  # noqa: F401 -- register built-in tools
+    from openjarvis.core.registry import ToolRegistry
+
+    reserved = set(ToolRegistry.keys())
+    if reserved_names is not None:
+        reserved.update(reserved_names)
+
+    candidates = []
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        if record.get("managed") is not True or record.get("enabled") is not True:
+            continue
+
+        server_id = record.get("id")
+        name = record.get("name")
+        grants = record.get("granted_tools")
+        if (
+            not isinstance(server_id, str)
+            or not server_id.strip()
+            or server_id != server_id.strip()
+            or not isinstance(name, str)
+            or not name.strip()
+            or name != name.strip()
+            or not isinstance(grants, list)
+            or not grants
+            or any(
+                not isinstance(tool_name, str)
+                or not tool_name.strip()
+                or tool_name != tool_name.strip()
+                for tool_name in grants
+            )
+            or len(set(grants)) != len(grants)
+        ):
+            logger.warning("Skipping managed MCP entry with invalid identity or grants")
+            continue
+
+        url = record.get("url")
+        command = record.get("command")
+        args = record.get("args", [])
+        if "token" in record or "headers" in record or "env" in record:
+            logger.warning("Skipping managed MCP entry containing unsupported secrets")
+            continue
+        if bool(url) == bool(command):
+            logger.warning("Skipping managed MCP entry with invalid transport")
+            continue
+        if command:
+            if (
+                not isinstance(command, str)
+                or not command.strip()
+                or command != command.strip()
+                or not isinstance(args, list)
+                or any(not isinstance(arg, str) or arg != arg.strip() for arg in args)
+            ):
+                logger.warning("Skipping managed MCP entry with invalid stdio settings")
+                continue
+        else:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+            if (
+                parsed is None
+                or parsed.scheme not in {"http", "https"}
+                or not parsed.netloc
+                or args not in (None, [])
+            ):
+                logger.warning("Skipping managed MCP entry with invalid HTTP settings")
+                continue
+
+        if reserved.intersection(grants):
+            logger.warning("Skipping managed MCP entry that collides with a built-in tool")
+            continue
+        if allowed_names is not None:
+            grants = [tool_name for tool_name in grants if tool_name in allowed_names]
+            if not grants:
+                continue
+
+        candidates.append(
+            {
+                "id": server_id,
+                "name": name,
+                "url": url,
+                "command": command,
+                "args": args,
+                "granted_tools": grants,
+            }
+        )
+
+    id_counts = Counter(record["id"] for record in candidates)
+    name_counts = Counter(record["name"] for record in candidates)
+    grant_counts = Counter(
+        tool_name for record in candidates for tool_name in record["granted_tools"]
+    )
+    managed_servers = []
+    for record in candidates:
+        if id_counts[record["id"]] != 1 or name_counts[record["name"]] != 1:
+            logger.warning("Skipping duplicate managed MCP server identity")
+            continue
+        if any(grant_counts[tool_name] != 1 for tool_name in record["granted_tools"]):
+            logger.warning("Skipping duplicate managed MCP tool grant")
+            continue
+        managed_servers.append(
+            {
+                "name": record["name"],
+                "url": record["url"],
+                "command": record["command"],
+                "args": record["args"],
+                "include_tools": record["granted_tools"],
+            }
+        )
+
+    if not managed_servers:
+        return [], []
+    from types import SimpleNamespace
+
+    return load_mcp_tools_from_config(
+        SimpleNamespace(enabled=True, servers=managed_servers)
+    )
